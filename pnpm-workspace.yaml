@@ -1,0 +1,7 @@
+# Workspace TypeScript do take-home. Dois pacotes:
+#   - solution/        a NOSSA solução (o agente Mastra + suas portas omni)
+#   - omni-simulator/  sistema externo emulado (stand-in do gateway omni/WhatsApp)
+# O quote-service/ é Python (FastAPI/docker) e fica de fora do workspace pnpm por natureza.
+packages:
+  - solution
+  - omni-simulator

@@ -1,0 +1,16 @@
+{
+  "name": "namastex-fde-challenge",
+  "version": "1.0.0",
+  "description": "Take-home FDE Namastex — agente de cotação de seguro auto. Workspace: solution (nossa solução) + omni-simulator (sistema externo emulado).",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.33.4",
+  "scripts": {
+    "db:up": "pnpm --filter autoseguro-solution db:up",
+    "dev": "pnpm --filter autoseguro-solution dev",
+    "build": "pnpm --filter autoseguro-solution build",
+    "typecheck": "pnpm -r typecheck",
+    "omni:chat": "pnpm --filter autoseguro-omni-simulator chat",
+    "omni:replay": "pnpm --filter autoseguro-omni-simulator replay"
+  }
+}
