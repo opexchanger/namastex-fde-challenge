@@ -4,6 +4,13 @@ Hard invariants for **our** solution. These are the **deterministic path**: rule
 enforces in code, not the agent in prose. The LLM never decides any of these. If an invariant
 here conflicts with anything the agent produces, the backend wins.
 
+**Hard rule — zero lead-facing prose in code.** Every word that reaches the lead is written by
+the voice agent; no code string is ever sent to the lead. Price integrity is **provenance**, not
+isolation: the voice now *speaks* the price (it writes the whole message, numbers included), but
+only when the quote came back `cotado`, with figures from the 200 payload. Ops-facing text
+(operator notification, `caseSummary`) is **outside** this rule — it is internal ops payload
+addressed to the operator, not the lead.
+
 Scope: this file describes only what we own. The quote-service is external and out of our
 control — we depend on its *interface*, not its internal rules (see the box below).
 
@@ -60,17 +67,19 @@ path," so an unasked cep is a wrong quote, not a minor omission. We still allow 
 cep — but **only after it was explicitly asked and the lead omitted/declined it** (`cep_asked`
 flag, R7.1). Never quote with an un-asked cep.
 
-## R2 — Price integrity (the structural guardrail)
+## R2 — Price integrity (provenance, spoken price)
 
-The invariant the whole architecture exists to protect.
+The invariant the architecture exists to protect — now enforced by **provenance**, not isolation.
 
-- **R2.1** A price reaches the lead **only** from a successful `/quote` (200) response.
-- **R2.2** The agent (LLM) is **never** given a tool, context, or value that lets it emit a
-  number as a price. The extraction/draft runs see no quote payload.
-- **R2.3** The price block — `premio_mensal`, `plano`, `franquia`, `coberturas`, `carência`,
-  `pro-rata` — is rendered by **deterministic string templating** from the quote payload. The
-  LLM only writes the natural-language wrapper *around* an immutable block; it cannot touch
-  the figures.
+- **R2.1** A price reaches the lead **only** from a successful `/quote` (200) response. The voice
+  emits a price **only** when `status=cotado`; the figures (`premio_mensal`, `plano`, `franquia`,
+  `coberturas`, `carência`, `pro-rata`) are interpolated into the voice's per-call context from
+  that 200 payload — code-gated source.
+- **R2.2** The price is **spoken, not rendered.** There is no deterministic price block; the
+  voice writes the whole message including the numbers. Figure **fidelity** (the spoken cifra
+  matches the payload) is no longer guaranteed by keeping the model blind to the number — it is a
+  **trade accepted on v1**, to be validated by test/verification later. The integrity that holds
+  unconditionally is *provenance*: a price is only ever spoken on a `cotado` outcome.
 - **R2.4** No price, estimate, range, or "around R$X" is ever stated when quote status is
   anything other than `cotado`.
 
@@ -90,12 +99,15 @@ The `/quote` service fails ~20% and is slow (~8s) ~10% on purpose.
 
 Backend branches on quote outcome. The agent does not choose the branch.
 
-| Status | Branch (deterministic) |
+Each branch routes to a voice `situacao` (the voice writes the lead message); the agent does not
+choose the branch.
+
+| Status | Branch (deterministic) → voice `situacao` |
 |--------|------------------------|
-| `cotado` | render price block (R2.3) + LLM wrapper → push to lead |
-| `recusado` | empathy message explaining the service's `motivo`. **No retry, no alternative price.** Soft close (not a handoff — a clean business "no") |
-| `payload_invalido` | return to collection: identify the bad/missing field, ask for it |
-| `indisponivel` | **handoff** (R5.1) |
+| `cotado` | `status=quoted`; figures fed to voice → `situacao=cotacao_pronta`, voice writes the message WITH the numbers (R2.1) |
+| `recusado` | `status=refused`; → `situacao=recusado`, voice writes empathy explaining the service's `motivo`. **No retry, no alternative price.** Soft close (not a handoff — a clean business "no") |
+| `payload_invalido` (400) | flip `status` back to `collecting` **first** (re-opens the gate), **then** `situacao=dado_inconsistente`: voice asks for the bad/missing field |
+| `indisponivel` | **handoff** (R5.1) → `situacao=handoff` |
 
 ## R5 — Handoff (explicit & defensável)
 
@@ -107,8 +119,12 @@ Two paths. Only the infra path is fully structural — state both honestly.
   explicit request for a human, price/discount negotiation, complaint, legal question,
   out-of-rules special case, or low extraction confidence. The model *flags*; the backend
   executes the handoff.
-- **R5.3 — On handoff:** stop the agent loop, reassure the lead a human will take over, notify
-  the operator (proactive push with case summary). **No re-loop** once handed off.
+- **R5.3 — On handoff:** stop the agent loop, the **voice** reassures the lead a human will take
+  over (`situacao=handoff`), the code notifies the operator (proactive push with case summary).
+  **No re-loop** once handed off. **If the voice itself is unavailable** (LLM outage, or the
+  handoff voice call throws): handoff goes **operator-only** — the operator is notified by the
+  structured ops payload and the lead receives **no static string** (the hard rule forbids a
+  code-authored lead message; a human takes over).
 
 ## R6 — PII handling (redact at ingress)
 
@@ -119,7 +135,9 @@ quote (only `idade`, `veiculo_ano`, `cep`).
   conversation memory *or* the trace. PII then exists in cleartext **nowhere** on disk.
 - **R6.2** The backend structured profile holds only non-PII fields (`idade`, `ano`, `cep`,
   `plano`).
-- **R6.3** Never echo CPF / e-mail / phone / placa back to the lead.
+- **R6.3** Never echo CPF / e-mail / phone / placa back to the lead. **This is an output
+  guarantee, not only an ingress one:** the voice writes all lead-facing prose, so the voice's
+  output passes `redact` **before the push** — redaction guards the way out, not just the way in.
 - **R6.4** `cep` is kept (not PII, needed for pricing); only the four sensitive types are
   redacted.
 
@@ -127,6 +145,9 @@ quote (only `idade`, `veiculo_ano`, `cep`).
 
 - **R7.1 — Two state stores, by purpose:**
   - *Conversation history* (LLM context) → Mastra Memory, thread per chat, **redacted** (R6.1).
+    Both LLM runs are **readOnly**; the code owns thread writes via `saveMessages` — the redacted
+    lead message enters once per turn (idempotent on `event.id`), each voice output as an
+    assistant turn.
   - *Structured profile + flow-state* (`{idade, ano, cep, plano}` + flags `cep_asked`,
     `quote_in_flight` + `status: collecting | quoting | quoted | refused | handed_off`) →
     backend store. The R1 gate, R4 branch, and R9 concurrency guard read **this**, never the
@@ -144,9 +165,10 @@ do not process media — we degrade with elegance.
 - **R8.1** Detect the media marker at ingress (message type ≠ text, or body is a bare marker).
 - **R8.2** Never fabricate content from a media message — no inferring a CRLV's data, an
   audio's words, or a document's fields. Treat its informational content as **absent**.
-- **R8.3** Degrade: ask the lead to send the needed data **as text**; if the media looks
+- **R8.3** Degrade: the code sets `situacao=pedir_texto` and the **voice** asks the lead to send
+  the needed data **as text** (the ask is spoken, not a code string); if the media looks
   load-bearing for the case (e.g. a document for a non-quote request) or the lead insists on
-  media, flag `precisa_humano` (R5.2).
+  media, route to handoff (`precisa_humano`, R5.2).
 - **R8.4** Media never advances the profile or trips the gate (R1) on its own.
 
 ## R9 — Per-chat concurrency (in-flight quote)
@@ -170,9 +192,10 @@ that window, arriving as a fresh webhook. omni's debounce protects *within* a tu
 
 Left to the LLM (language layer only):
 
-- Extracting structured data from messy / out-of-order / multi-field messages.
-- Judging ambiguity ("meu carro é um Corolla" — which year? → ask, or flag).
-- Drafting natural, cordial PT-BR wrapper text.
+- **Perceiving** structured data from messy / out-of-order / multi-field messages (readOnly).
+- Flagging ambiguity ("meu carro é um Corolla" — which year? → `ambiguidade`).
+- **Speaking** every lead-facing PT-BR message — the whole message, including the price numbers
+  on a `cotado` outcome — in one voice steered by the computed `situacao`.
 - Flagging `precisa_humano` for intent-based handoff (R5.2) — a flag, not a decision.
 
 Everything that is a flow decision, a price, or a business rule lives above this line.

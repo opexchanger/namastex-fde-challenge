@@ -1,5 +1,6 @@
-import type { ContextWithMastra } from '@mastra/core/server';
 import { webhookPayloadSchema, type WebhookPayload } from './types';
+import { isAuthorized } from './webhook-auth';
+import { seenBefore } from './webhook-dedup';
 import { trace } from '../../platform/trace';
 import { redact } from '../../platform/redact';
 import { handleTurn } from '../../conversation/orchestrator';
@@ -13,27 +14,25 @@ import { handleTurn } from '../../conversation/orchestrator';
  *   processamos no nosso tempo    ->  o pipeline (conversation/orchestrator) decide e devolve
  *                                     cada bolha via REST do omni (POST /api/v2/messages/send)
  *
- * O webhook NAO orquestra: ele autentica, deduplica, REDATA no ingresso (R6.1) e dispara
- * `void handleTurn(payload)`. Toda decisao de fluxo vive no orquestrador de codigo.
+ * O webhook NAO orquestra: ele autentica (webhook-auth), deduplica (webhook-dedup), REDATA no
+ * ingresso (R6.1) e dispara `void handleTurn(payload)`. Toda decisao de fluxo vive no orquestrador.
  *
- * Pontos do contrato tratados:
- * - Idempotencia: NATS entrega at-least-once + retry em 5xx -> deduplicamos por `event.id`.
- * - Auth: se OMNI_WEBHOOK_SECRET setado, exige Authorization: Bearer <secret>.
+ * TRANSPORT-AGNOSTIC: este handler nao conhece Hono/Mastra. Fala uma `WebhookRequest` minima e
+ * devolve uma `WebhookResult` ({status, body}). O bind ao server HTTP vive na composition root
+ * (src/mastra/index.ts), o que mantem a camada de canal livre do framework de agentes e torna a
+ * eventual troca por um server Hono proprio um swap de adapter, sem tocar nesta logica.
  */
 
-const WEBHOOK_SECRET = process.env.OMNI_WEBHOOK_SECRET; // se setado, valida o Bearer
-
-/** Set LRU de event.id ja vistos (idempotencia). */
-const seen = new Set<string>();
-const SEEN_MAX = 2000;
-function markSeen(eventId: string) {
-  seen.add(eventId);
-  if (seen.size > SEEN_MAX) seen.delete(seen.values().next().value as string);
+/** O minimo que o handler precisa do transporte HTTP de entrada. */
+export interface WebhookRequest {
+  header(name: string): string | undefined;
+  json(): Promise<unknown>;
 }
 
-function authOk(c: ContextWithMastra): boolean {
-  if (!WEBHOOK_SECRET) return true; // sem secret configurado = aberto (dev)
-  return (c.req.header('authorization') ?? '') === `Bearer ${WEBHOOK_SECRET}`;
+/** Resultado neutro de transporte. `body` ausente => corpo vazio. */
+export interface WebhookResult {
+  status: number;
+  body?: unknown;
 }
 
 /**
@@ -45,17 +44,17 @@ function sanitize(payload: WebhookPayload): WebhookPayload {
   return { ...payload, content: { ...payload.content, text: safeText } };
 }
 
-export async function omniWebhookHandler(c: ContextWithMastra): Promise<Response> {
-  if (!authOk(c)) {
+export async function omniWebhookHandler(req: WebhookRequest): Promise<WebhookResult> {
+  if (!isAuthorized(req.header('authorization'))) {
     trace({ kind: 'error', error: 'unauthorized' });
-    return c.json({ error: 'unauthorized' }, 401);
+    return { status: 401, body: { error: 'unauthorized' } };
   }
 
-  const raw = await c.req.json().catch(() => null);
+  const raw = await req.json().catch(() => null);
   const parsed = webhookPayloadSchema.safeParse(raw);
   if (!parsed.success) {
     trace({ kind: 'error', error: 'payload_invalido', detail: parsed.error.message });
-    return c.json({ error: 'payload_invalido', detail: parsed.error.flatten() }, 400);
+    return { status: 400, body: { error: 'payload_invalido', detail: parsed.error.flatten() } };
   }
 
   const payload = sanitize(parsed.data);
@@ -64,11 +63,10 @@ export async function omniWebhookHandler(c: ContextWithMastra): Promise<Response
   const eventId = payload.event.id;
 
   // Idempotencia: ja processado => ACK sem reprocessar (nao reenvia a resposta).
-  if (seen.has(eventId)) {
+  if (seenBefore(eventId)) {
     trace({ kind: 'message', direction: 'inbound', traceId, chatId, dedup: eventId });
-    return c.json({ status: 'duplicate_ignored' }, 202);
+    return { status: 202, body: { status: 'duplicate_ignored' } };
   }
-  markSeen(eventId);
 
   // Trace de entrada ja com texto redatado (R6.1).
   trace({
@@ -90,10 +88,10 @@ export async function omniWebhookHandler(c: ContextWithMastra): Promise<Response
     });
   });
 
-  return c.json({ status: 'accepted' }, 202);
+  return { status: 202, body: { status: 'accepted' } };
 }
 
-/** HEAD/GET healthcheck: o omni bate um HEAD na webhookUrl. Responde 200. */
-export function omniWebhookHealth(c: ContextWithMastra): Response {
-  return c.body(null, 200);
+/** HEAD/GET healthcheck: o omni bate um HEAD na webhookUrl. Responde 200 sem corpo. */
+export function omniWebhookHealth(): WebhookResult {
+  return { status: 200 };
 }

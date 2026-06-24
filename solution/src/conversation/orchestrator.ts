@@ -1,46 +1,82 @@
 import type { WebhookPayload } from '../channels/omni/types';
-import { deriveKeys, push } from '../channels/omni/keys';
+import { deriveKeys } from '../channels/omni/keys';
 import { trace } from '../platform/trace';
 import { runWithOmniContext } from '../platform/request-context';
 import { getState, mergeState } from '../lead/flow-state';
 import { mergeProfile, caseSummary } from '../lead/profile';
 import { bufferInbound, drainBuffer } from '../concurrency/inbound-buffer';
-import { isMediaMarker, ASK_FOR_TEXT } from '../media/media';
+import { isMediaMarker } from '../media/media';
 import { runExtraction } from '../language/extraction/run-extraction';
 import { type Extraction } from '../language/extraction/extraction-schema';
 import { executeHandoff } from '../handoff/handoff-service';
+import { speak, SpeakError, startTurn, type Turn } from '../language/voice/speak';
 import { quotePath } from './quote-path';
-import { REACK_IN_FLIGHT, HANDED_OFF_NUDGE, GENERIC_FALLBACK, CEP_ASK, LLM_ERROR } from './copy';
 
 /**
- * O ORQUESTRADOR (arquitetura §5) — a camada de aplicacao. Substitui o antigo `agent.generate`
- * do webhook e e o unico modulo do dominio que conhece o canal (consome WebhookPayload, empurra
- * bolhas via push).
+ * O ORQUESTRADOR (arquitetura §5) — a camada de aplicacao. O unico modulo do dominio que conhece
+ * o canal (consome WebhookPayload, fala via speak/handoff).
  *
  * O backend e a maquina de estado: cada decisao de fluxo (guard de concorrencia R9, midia R8,
- * gate R1, branch de resultado R4, handoff R5) e CODIGO lendo campos estruturados do
- * flow-state. O LLM entra so como duas funcoes finas (language/): extracao e redacao. O preco
- * nunca passa pelo modelo (R2). Os concerns de cada decisao moram nos seus modulos; aqui fica
- * so a SEQUENCIA do turno.
+ * gate R1, branch de resultado R4, handoff R5) e CODIGO lendo campos estruturados do flow-state.
+ * O LLM entra so como dois pensamentos finos: PERCEPCAO (extracao, readOnly) e VOZ (speak). O
+ * codigo computa a `situacao`; a voz escreve TODA fala ao lead, incluindo as cifras (R2). NENHUMA
+ * fala ao lead nasce em codigo (hard rule); o unico texto estatico que sobra e ops-facing
+ * (caseSummary, notificacao ao operador no handoff).
  */
+
+/** Campos minimos que ainda faltam para cotar (computados pelo codigo, nao pela percepcao). */
+function faltantes(state: { idade: number | null; veiculo_ano: number | null; cep: string | null; cep_asked: boolean }): string[] {
+  const out: string[] = [];
+  if (state.idade == null) out.push('idade');
+  if (state.veiculo_ano == null) out.push('veiculo_ano');
+  if (state.cep == null && !state.cep_asked) out.push('cep');
+  return out;
+}
 
 /** Roda o pipeline de um turno para um payload (texto JA redatado no ingresso, R6.1). */
 async function runPipeline(payload: WebhookPayload): Promise<void> {
   const keys = deriveKeys(payload);
   const text = payload.content.text?.trim() || '';
+  const turn = startTurn(keys, text, payload.event.id);
 
   let state = await getState(keys.chatId);
 
-  // --- Guard de concorrencia (R9): cotacao em andamento? bufferiza e sai. ---
+  // Helper: fala uma situacao; se a voz cair (SpeakError) -> handoff operator-only (sem string
+  // estatica ao lead, hard rule). Retorna true se a voz falou; false se degradou para handoff.
+  const trySpeak = async (
+    situacao: Parameters<typeof speak>[1],
+    ctx?: Parameters<typeof speak>[2],
+  ): Promise<boolean> => {
+    try {
+      await speak(turn, situacao, ctx);
+      return true;
+    } catch (err) {
+      if (err instanceof SpeakError) {
+        await executeHandoff({
+          chatId: keys.chatId,
+          to: keys.to,
+          motivo: 'cotacao_indisponivel',
+          resumo: caseSummary(state, 'Voz indisponivel ao falar a situacao: ' + situacao),
+          instanceId: keys.instanceId,
+          replyTo: keys.replyTo,
+          operatorOnly: true,
+        });
+        return false;
+      }
+      throw err;
+    }
+  };
+
+  // --- Guard de concorrencia (R9): cotacao em andamento? bufferiza e re-ack contextual. ---
   if (state.quote_in_flight) {
     await bufferInbound(keys.chatId, payload);
-    await push(keys, REACK_IN_FLIGHT);
+    await trySpeak('cotando', { perfil: state });
     return;
   }
 
   // --- Estado terminal: handed_off nao re-loopa (R5.3). ---
   if (state.status === 'handed_off') {
-    await push(keys, HANDED_OFF_NUDGE);
+    await trySpeak('ja_encaminhado', { perfil: state });
     return;
   }
   // quoted/refused: reabre a coleta para follow-ups (ex.: trocar de plano).
@@ -50,11 +86,11 @@ async function runPipeline(payload: WebhookPayload): Promise<void> {
 
   // --- Guard de midia (R8): marcador? pede texto, nao avanca o perfil. ---
   if (isMediaMarker(text)) {
-    await push(keys, ASK_FOR_TEXT);
+    await trySpeak('pedir_texto', { perfil: state });
     return;
   }
 
-  // --- Extraction-run (LLM estruturado) + merge no perfil. ---
+  // --- PERCEPCAO (LLM estruturado, readOnly) + merge no perfil. ---
   let ex: Extraction;
   try {
     ex = await runExtraction(text || '[mensagem sem texto]', {
@@ -67,14 +103,17 @@ async function runPipeline(payload: WebhookPayload): Promise<void> {
       chatId: keys.chatId,
       error: err instanceof Error ? err.message : 'erro na extracao',
     });
-    await push(keys, LLM_ERROR);
+    // Percepcao falhou mas a voz pode estar de pe -> a voz pede desculpas/repetir (situacao=erro).
+    // Se a voz tambem cair, trySpeak degrada para handoff operator-only.
+    await trySpeak('erro', { perfil: state });
     return;
   }
   state = await mergeProfile(keys.chatId, ex);
 
-  // --- Handoff flagrado pelo modelo (R5.2). ---
+  // --- Handoff flagrado pelo modelo (R5.2). A reassurance e FALADA pela voz (turn). ---
   if (ex.precisa_humano) {
     await executeHandoff({
+      turn,
       chatId: keys.chatId,
       to: keys.to,
       motivo: 'pedido_humano',
@@ -89,18 +128,18 @@ async function runPipeline(payload: WebhookPayload): Promise<void> {
   const hasIdade = state.idade != null;
   const hasAno = state.veiculo_ano != null;
   if (!hasIdade || !hasAno) {
-    await push(keys, ex.mensagem_sugerida?.trim() || GENERIC_FALLBACK);
+    await trySpeak('coletar', { perfil: state, faltantes: faltantes(state) });
     return;
   }
   if (state.cep == null && !state.cep_asked) {
     // Pergunta o CEP antes de cotar (R1.1) e marca cep_asked — cotar sem cep so depois disso.
-    await mergeState(keys.chatId, { cep_asked: true });
-    await push(keys, CEP_ASK);
+    state = await mergeState(keys.chatId, { cep_asked: true });
+    await trySpeak('coletar', { perfil: state, faltantes: ['cep'] });
     return;
   }
 
   // --- Gate passou: caminho de cotacao (R4). ---
-  await quotePath(state, keys);
+  await quotePath(state, turn);
 }
 
 /**
@@ -133,3 +172,5 @@ export async function handleTurn(payload: WebhookPayload): Promise<void> {
     await handleTurn(next);
   }
 }
+
+export type { Turn };

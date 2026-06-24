@@ -35,13 +35,19 @@ dispatcher do omni e dá controle sobre o ritmo das respostas.
   o webhook deduplica por `event.id` — a mesma mensagem nunca é processada/respondida duas vezes.
 - **Backend é a máquina de estado; o LLM é função de linguagem.** A orquestração vive no
   pipeline de código (`src/conversation/orchestrator.ts`): cada decisão de fluxo (gate, branch,
-  handoff, chamada do `/quote`) é código lendo o flow-state estruturado. O modelo entra só
-  como dois componentes finos **sem tools**: extração (dados → `src/language/extraction/extraction-agent.ts`)
-  e redação da prosa (`src/language/drafting/draft-agent.ts`). Vide [spec/architecture.md](../spec/architecture.md).
-- **Integridade de preço (estrutural).** O preço **nunca** passa pelo modelo: o bloco é
-  renderizado por templating determinístico (`src/quoting/price-block.ts`) a partir do payload do
-  `/quote`, e o draft só escreve a frase de abertura (sem números). O LLM não tem tool nem
-  contexto que emita uma cifra (R2).
+  handoff, chamada do `/quote`, a `situacao`) é código lendo o flow-state estruturado. O modelo
+  entra como **um agente com dois pensamentos finos sem tools**, sobre um thread só: **percepção**
+  readOnly (dados frios → `src/language/extraction/extraction-agent.ts`) e **voz** única dirigida
+  por `situacao` (escreve toda fala ao lead → `src/language/voice/voice-agent.ts`). Vide
+  [spec/architecture.md](../spec/architecture.md).
+- **Toda fala ao lead vem da voz (hard rule).** Nenhuma string de código é enviada ao lead — a
+  voz, persona única, escreve cada palavra. Texto ops-facing (notificação ao operador,
+  `caseSummary`) está **fora** da regra (é payload interno de operação).
+- **Integridade de preço (proveniência, não isolamento).** O preço agora é **falado** pela voz —
+  ela escreve a mensagem inteira com as cifras. A garantia não é mais cegar o modelo: é
+  **proveniência code-gated** — a voz só fala preço quando `status=cotado`, com as figuras vindas
+  do payload `200` do `/quote` (R2.1). A **fidelidade** da cifra fica validada por teste/verificação
+  no futuro (trade explícito da v1).
 - **Identidade → memória.** Usamos a **chave de sessão que o omni já calculou**
   (`executionContext.session.id`, da strategy da instance — `per_user`/`per_chat`/...) como
   `threadId`, e `identity.personId` como `resourceId` na memória do Mastra (`@mastra/memory`
@@ -56,7 +62,10 @@ dispatcher do omni e dá controle sobre o ritmo das respostas.
 - **Handoff é explícito e auditável.** Um serviço dedicado (`src/handoff/handoff-service.ts`)
   registra o evento e notifica o operador. Dois caminhos: **determinístico** (`indisponivel`
   após retries, branch de código — R5.1) e **flagrado pelo modelo** (`precisa_humano` na
-  extração: pedido por humano, negociação, reclamação/jurídico, fora das regras — R5.2).
+  percepção: pedido por humano, negociação, reclamação/jurídico, fora das regras — R5.2). A
+  reassurance ao lead normalmente é **falada** (`situacao=handoff`); se a voz estiver fora do ar,
+  o handoff é **operator-only** — o operador recebe o payload estruturado e o lead não recebe
+  string estática nenhuma (R5.3).
 - **Concorrência por chat (R9).** Uma cotação em andamento segura um lock atômico no flow-state;
   mensagens que chegam no meio são bufferizadas (`src/concurrency/inbound-buffer.ts`) e drenadas
   quando a cotação resolve — nunca dispara um segundo `/quote`.
@@ -64,10 +73,11 @@ dispatcher do omni e dá controle sobre o ritmo das respostas.
   correlacionado por `traceId` (vindo do omni) e `chatId`: mensagem in/out, cada cotação
   (`status` + `attempts` + prêmio), handoff, erro.
 - **Dados sensíveis.** Todo texto livre passa por **redação de PII** (CPF, e-mail, telefone,
-  placa) antes de ir para o disco (`src/platform/redact.ts`). O agente também é instruído a não
-  ecoar PII.
-- **Degradação elegante.** Se o agente falhar (ex.: LLM fora do ar), o webhook ainda responde
-  `200` com uma bolha amigável e registra o erro — o chat nunca trava.
+  placa) antes de ir para o disco (`src/platform/redact.ts`). A redação também guarda a **saída**:
+  a fala da voz passa por `redact` antes do push (R6.3 vira garantia de saída, não só de ingresso).
+- **Degradação elegante.** Percepção falha mas voz de pé → a voz fala `erro` (desculpa + pede
+  repetir). Voz fora do ar (outage do LLM) → handoff **operator-only** (lead sem string estática).
+  Mídia sem transcrição → a voz pede o dado em texto (`situacao=pedir_texto`). O chat nunca trava.
 
 ## Estrutura
 
@@ -88,12 +98,12 @@ dataset/         ← conversas sintéticas
 | Camada | Pasta | Papel |
 |---|---|---|
 | **Canal — portas omni** | `channels/omni/` | `webhook.ts` porta de **entrada** (`/omni/webhook`: auth + dedup + **redação no ingresso** → `void handleTurn`); `omni-client.ts` porta de **saída** (REST `/api/v2/messages/send`); `types.ts` contrato de fio (`WebhookPayload`); `keys.ts` tradução payload→turno + `push` |
-| **Aplicação** | `conversation/` | `orchestrator.ts` o turno (guard R9 → mídia R8 → extração → gate R1 → branch R4); `quote-path.ts` caminho de cotação; `copy.ts` prosa fixa (acks/fallbacks) |
-| **Domínio — lead** | `lead/` | `flow-state.ts` modelo + CRUD (perfil/flags/status); `quote-lock.ts` lock atômico (R9.1); `profile.ts` merge do perfil + resumo do caso |
-| **Domínio — cotação** | `quoting/` | `quote-service.ts` retry/timeout contra a `/quote` (R3); `price-block.ts` render determinístico do preço (R2.3) |
-| **Domínio — linguagem** | `language/` | `extraction/` agente fino + schema + runner (texto → dados); `drafting/` agente fino + prompts (prosa, **sem números**) |
+| **Aplicação** | `conversation/` | `orchestrator.ts` o turno (guard R9 → mídia R8 → percepção → gate R1 → branch R4 → computa `situacao`); `quote-path.ts` caminho de cotação. **Sem `copy.ts`:** não há prosa fixa ao lead — toda fala é gerada pela voz |
+| **Domínio — lead** | `lead/` | `flow-state.ts` modelo + CRUD (perfil/flags/status); `quote-lock.ts` lock atômico (R9.1); `profile.ts` merge do perfil + `caseSummary` (ops-facing) |
+| **Domínio — cotação** | `quoting/` | `quote-service.ts` retry/timeout contra a `/quote` (R3). **Sem `price-block.ts`:** o preço é falado pela voz, não renderizado (proveniência R2.1) |
+| **Domínio — linguagem** | `language/` | `extraction/` percepção fina readOnly + schema + runner (texto → dados frios); `voice/` voz única dirigida por `situacao` (escreve toda fala ao lead, **incluindo as cifras**) |
 | **Domínio — handoff** | `handoff/` | `handoff-service.ts` escalação: trace + push ao operador + status terminal (R5) |
-| **Domínio — mídia** | `media/` | `media.ts` detecção de marcador de mídia + degradação (R8) |
+| **Domínio — mídia** | `media/` | `media.ts` detecção de marcador de mídia → `situacao=pedir_texto` (degradação falada, R8) |
 | **Concorrência** | `concurrency/` | `inbound-buffer.ts` buffer + drain durante cotação em andamento (R9) |
 | **Plataforma (transversal)** | `platform/` | `persistence.ts` pool autopg compartilhado; `schema.ts` DDL (flow_state + inbound_buffer); `trace.ts` trace JSONL; `redact.ts` redação de PII; `request-context.ts` `traceId`/`chatId` (AsyncLocalStorage) |
 | **Composition root** | `mastra/index.ts` | instância Mastra + rotas (fica aqui por convenção da CLI `mastra dev/build`) |

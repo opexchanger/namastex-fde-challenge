@@ -17,12 +17,6 @@ export const extractionSchema = z.object({
       data_inicio: z.string().nullable().optional(),
     })
     .describe('Dados que o lead JA forneceu (no historico ou na mensagem atual). Null se ausente.'),
-  faltando: z
-    .array(z.string())
-    .describe('Quais dos campos minimos ainda faltam para cotar (idade, veiculo_ano, cep).'),
-  mensagem_sugerida: z
-    .string()
-    .describe('Proxima pergunta cordial e curta em PT-BR (usada so quando NAO esta cotando).'),
   precisa_humano: z
     .boolean()
     .describe(
@@ -34,6 +28,14 @@ export const extractionSchema = z.object({
     .nullable()
     .optional()
     .describe('Quando precisa_humano=true, o motivo curto (para o resumo do operador).'),
+  ambiguidade: z
+    .string()
+    .nullable()
+    .optional()
+    .describe(
+      'Opcional: uma ambiguidade detectada para o codigo/voz resolver ' +
+        '(ex.: "modelo dito, ano nao"). Null se nao houver.',
+    ),
 });
 
 export type Extraction = z.infer<typeof extractionSchema>;

@@ -68,16 +68,6 @@ export const webhookPayloadSchema = z.object({
 
 export type WebhookPayload = z.infer<typeof webhookPayloadSchema>;
 
-/**
- * Resposta do modo round-trip. O omni faz: `parts ?? (reply ? [reply] : [])`.
- * Quebra `parts` em bolhas separadas no WhatsApp. `parts: []` => nao responde nada.
- */
-export const webhookResponseSchema = z.object({
-  parts: z.array(z.string()),
-});
-
-export type WebhookResponse = z.infer<typeof webhookResponseSchema>;
-
 /** Corpo do POST /api/v2/messages/send do omni (envio proativo: handoff, cotacao tardia). */
 export interface SendMessageBody {
   instanceId: string;

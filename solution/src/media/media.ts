@@ -17,8 +17,5 @@ export function isMediaMarker(text: string | undefined | null): boolean {
   return MEDIA_RE.test(text);
 }
 
-/** Pedido cordial para o lead reenviar a informacao como texto (R8.3). */
-export const ASK_FOR_TEXT =
-  'Recebi seu arquivo aqui, mas por este canal não consigo abrir áudios, imagens ou ' +
-  'documentos. Pode me mandar a informação por texto? Para a cotação preciso só da sua idade, ' +
-  'do ano do veículo e do seu CEP 🙂';
+// O pedido de texto ao lead NAO e mais uma string em codigo (hard rule): o codigo seta
+// situacao=pedir_texto e a VOZ (speak) escreve a mensagem. Vide conversation/orchestrator.

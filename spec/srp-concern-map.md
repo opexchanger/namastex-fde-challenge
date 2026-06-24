@@ -18,8 +18,9 @@
 
 A arquitetura conceitual é forte e clara nos comentários/spec:
 
-> **backend = máquina de estado em código; o LLM = duas funções finas e sem estado
-> (extração e redação); o preço nunca passa pelo modelo.**
+> **backend = máquina de estado em código; o LLM = um agente com dois "pensamentos" finos
+> sobre um thread só (percepção readOnly + voz única); toda fala ao lead é gerada pela voz,
+> incluindo o preço (proveniência code-gated, não isolamento).**
 
 Mas **as pastas escondem isso**. Elas misturam quatro eixos de organização sem um
 princípio único:
@@ -143,27 +144,27 @@ A árvore passa a narrar o sistema.
 ```
 src/
   conversation/            # NÚCLEO — a máquina de estado (era pipeline/)
-    orchestrator.ts        #   handleTurn enxuto: só o fluxo
+    orchestrator.ts        #   handleTurn enxuto: só o fluxo + computa `situacao`
     gate.ts                #   prontidão R1
-    quote-path.ts          #   branch R4 no resultado
-    copy.ts                #   mensagens PT-BR (acks, fallbacks, nudges)
+    quote-path.ts          #   branch R4 no resultado → `situacao` da voz
+                           #   (sem copy.ts — NÃO existe mais prosa fixa: toda fala é gerada)
   lead/                    # DOMÍNIO — o que sabemos + posição no funil
     flow-state.ts          #   modelo FlowState + CRUD (sem DDL, sem buffer)
     quote-lock.ts          #   lock atômico R9.1
-    profile.ts             #   mergeProfile + caseSummary
+    profile.ts             #   mergeProfile + caseSummary (caseSummary é ops-facing, fora da hard rule)
   quoting/                 # DOMÍNIO
     quote-service.ts       #   chamada resiliente R3
-    price-block.ts         #   render determinístico R2.3
+                           #   (sem price-block.ts — o preço é FALADO pela voz, não renderizado)
   handoff/                 # DOMÍNIO
     handoff-service.ts
-  language/                # DOMÍNIO — as duas funções finas de LLM (era mastra/agents)
-    extraction/
+  language/                # DOMÍNIO — os dois pensamentos finos do LLM (era mastra/agents)
+    extraction/            #   PERCEPÇÃO — readOnly, devolve dados frios, nunca fala
       extraction-agent.ts
-      extraction-schema.ts #   (vem de pipeline/)
+      extraction-schema.ts #   (vem de pipeline/; sem `mensagem_sugerida`/`faltando`)
       run-extraction.ts    #   runner + fallback (vem de handle-turn)
-    drafting/
-      draft-agent.ts
-      prompts.ts           #   prompts cotado/recusado (vem de handle-turn)
+    voice/                 #   VOZ — persona única dirigida por `situacao` (era drafting/)
+      voice-agent.ts       #   escreve TODA fala ao lead, incluindo as cifras
+      situations.ts        #   `system` por-`situacao` (vem dos prompts inline do handle-turn)
   media/                   # DOMÍNIO — degradação R8
     media.ts
   channels/
@@ -195,10 +196,10 @@ importavam de `omni/` (trace/contexto presos no canal); agora importam de `platf
 ### Grupos de domínio (visão de negócio)
 - **Conversation** (orquestração) — o coração
 - **Lead** (perfil + funil)
-- **Quoting** (preço)
+- **Quoting** (preço — falado pela voz, proveniência code-gated)
 - **Handoff** (escalação)
-- **Language** (extração + redação — funções de LLM)
-- **Media** (degradação)
+- **Language** (percepção readOnly + voz única — os dois pensamentos do LLM)
+- **Media** (degradação — agora falada pela voz)
 - Suporte: **channels/omni** (adapter), **platform** (trace/redact/persist/context), **concurrency**, **emulator**
 
 ## O que foi executado
@@ -206,20 +207,25 @@ Reestruturação completa aplicada numa tacada (toca imports de quase todo arqui
 `tsc --noEmit` limpo):
 
 1. **`handle-turn` (319 LOC) quebrado** em: `conversation/orchestrator.ts` (só a
-   sequência do turno), `conversation/quote-path.ts` (branch R4), `conversation/copy.ts`
-   (prosa fixa), `channels/omni/keys.ts` (`deriveKeys`+`push`),
+   sequência do turno + cômputo de `situacao`), `conversation/quote-path.ts` (branch R4),
+   `channels/omni/keys.ts` (`deriveKeys`+`push`),
    `lead/profile.ts` (`mergeProfile`+`caseSummary`),
-   `language/extraction/run-extraction.ts`, `language/drafting/prompts.ts`.
+   `language/extraction/run-extraction.ts`, `language/voice/situations.ts`.
+   **Sem `conversation/copy.ts`:** a prosa fixa ao lead **deixou de existir** — toda fala é
+   gerada pela voz (hard rule "zero fala ao lead em código"). O único texto estático que
+   sobra é ops-facing (`caseSummary` para o operador), que está fora da regra.
 2. **Transversais soltos de `omni/`** → `platform/` (`trace`, `redact`, `request-context`)
    — matou o acoplamento falso "tudo depende de omni".
 3. **DDL unificada** em `platform/schema.ts`; lock de cotação isolado em `lead/quote-lock.ts`.
 4. **Pastas renomeadas/movidas** para domínio: `pipeline/`→`conversation/`,
-   agentes→`language/`, `quote/`→`quoting/`, `state/`→`lead/`+`concurrency/`,
-   `omni/`→`channels/omni/`.
+   agentes→`language/` (`extraction/` + `voice/`, era `drafting/`), `quote/`→`quoting/`,
+   `state/`→`lead/`+`concurrency/`, `omni/`→`channels/omni/`.
+5. **Preço deixou de ser renderizado:** `quoting/price-block.ts` removido — a voz escreve a
+   mensagem inteira com as cifras (proveniência R2.1); só fala preço em `status=cotado`.
 
 ### Dedup aplicada (lente common-domain)
-- `draftOrFallback(prompt, fallback)` em `language/drafting/prompts.ts` — eliminou o
-  try/catch de draft repetido 2× no caminho de cotação.
+- `voiceOrFallback(situacao, ctx)` em `language/voice/` — uma chamada de voz por `situacao`,
+  com fallback determinístico para handoff operator-only quando a voz cai.
 
 ### Cleanup futuro (não feito, baixo valor)
 - Helper `tracedEvent(kind, fields)` para o padrão `currentOmniContext()`+`trace()` em
