@@ -11,6 +11,12 @@
     "build": "pnpm --filter autoseguro-solution build",
     "typecheck": "pnpm -r typecheck",
     "omni:chat": "pnpm --filter autoseguro-omni-simulator chat",
-    "omni:replay": "pnpm --filter autoseguro-omni-simulator replay"
+    "omni:replay": "pnpm --filter autoseguro-omni-simulator replay",
+    "format": "biome format --write .",
+    "lint": "biome lint --write .",
+    "check": "biome check --write ."
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.5.1"
   }
 }
