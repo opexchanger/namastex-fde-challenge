@@ -26,10 +26,10 @@ dispatcher do omni e dá controle sobre o ritmo das respostas.
   (`automagik-dev/omni`), o padrão de integração com um agente externo é o **webhook
   provider**: o omni faz `POST` no nosso webhook a cada mensagem e espera de volta
   `{ parts: string[] }`, que ele quebra em bolhas no WhatsApp. Implementamos exatamente esse
-  contrato (`src/channels/omni/types.ts`) — é a *costura* (seam) da integração.
+  contrato (`src/infra/channels/inbound/schema.ts`) — é a *costura* (seam) da integração.
 - **Fire-and-forget.** O webhook responde `202` na hora e processa o agente em background,
   entregando cada bolha pela REST do omni `POST /api/v2/messages/send`
-  (`src/channels/omni/omni-client.ts`). Mesmo caminho serve para envio proativo (handoff, cotação
+  (`src/infra/channels/outbound/omni-client.ts`). Mesmo caminho serve para envio proativo (handoff, cotação
   tardia). Não trava o dispatcher do omni e absorve LLM lento.
 - **Idempotência.** O NATS do omni entrega *at-least-once* e o provider faz retry em 5xx, então
   o webhook deduplica por `event.id` — a mesma mensagem nunca é processada/respondida duas vezes.
@@ -92,22 +92,20 @@ quote-service/   ← API de cotação instável (dada pelo desafio; Python/Docke
 dataset/         ← conversas sintéticas
 ```
 
-**`solution/src/`** — por camada (mapa de concerns completo em
-[spec/srp-concern-map.md](../spec/srp-concern-map.md)):
+**`solution/src/`** — por camada (detalhes no guia de [Arquitetura & Pipeline](spec/reference/architecture.md)):
 
 | Camada | Pasta | Papel |
 |---|---|---|
-| **Canal — portas omni** | `channels/omni/` | `webhook.ts` porta de **entrada** (`/omni/webhook`: auth + dedup + **redação no ingresso** → `void handleTurn`); `omni-client.ts` porta de **saída** (REST `/api/v2/messages/send`); `types.ts` contrato de fio (`WebhookPayload`); `keys.ts` tradução payload→turno + `push` |
-| **Aplicação** | `conversation/` | `orchestrator.ts` o turno (guard R9 → mídia R8 → percepção → gate R1 → branch R4 → computa `situacao`); `quote-path.ts` caminho de cotação. **Sem `copy.ts`:** não há prosa fixa ao lead — toda fala é gerada pela voz |
-| **Domínio — lead** | `lead/` | `flow-state.ts` modelo + CRUD (perfil/flags/status); `quote-lock.ts` lock atômico (R9.1); `profile.ts` merge do perfil + `caseSummary` (ops-facing) |
-| **Domínio — cotação** | `quoting/` | `quote-service.ts` retry/timeout contra a `/quote` (R3). **Sem `price-block.ts`:** o preço é falado pela voz, não renderizado (proveniência R2.1) |
-| **Domínio — linguagem** | `language/` | `extraction/` percepção fina readOnly + schema + runner (texto → dados frios); `voice/` voz única dirigida por `situacao` (escreve toda fala ao lead, **incluindo as cifras**) |
-| **Domínio — handoff** | `handoff/` | `handoff-service.ts` escalação: trace + push ao operador + status terminal (R5) |
-| **Domínio — mídia** | `media/` | `media.ts` detecção de marcador de mídia → `situacao=pedir_texto` (degradação falada, R8) |
-| **Concorrência** | `concurrency/` | `inbound-buffer.ts` buffer + drain durante cotação em andamento (R9) |
-| **Plataforma (transversal)** | `platform/` | `persistence.ts` pool autopg compartilhado; `schema.ts` DDL (flow_state + inbound_buffer); `trace.ts` trace JSONL; `redact.ts` redação de PII; `request-context.ts` `traceId`/`chatId` (AsyncLocalStorage) |
-| **Composition root** | `mastra/index.ts` | instância Mastra + rotas (fica aqui por convenção da CLI `mastra dev/build`) |
+| **Domínio** | `domain/` | Contém modelos de negócio (`Lead`, `Situation`), portas de entrada/saída (`LeadRepository`, `QuoteGateway`, `MessagingGateway`, `OpsGateway`) e regras invariants (R1, R2). |
+| **Aplicação** | `usecase/` | `process-incoming-message.ts` (Orquestrador do Turno): Executa o pipeline de forma determinística (redact, locks, gate R1, cotação, branches R4, handoff R5 e buffers R9). |
+| **Infra (Canais)** | `infra/channels/` | Adaptadores de comunicação: `inbound/webhook.ts` (porta de entrada: auth, dedup, redação no ingresso); `outbound/messaging-gateway.ts` (saída via `omni-client.ts`); `outbound/ops-gateway.ts` (notificação do operador). |
+| **Infra (Modelos Cognitivos)** | `infra/llm/` | Configurações do Mastra: `agents.ts` (definição de personas); `situations.ts` (gerador dinâmico de prompts de fala da Voz); `extraction-schema.ts` (esquema estruturado do Zod para Percepção). |
+| **Infra (Persistência)** | `infra/pg/` | Adaptador Postgres (`lead-repository.ts`) para salvar o estado de fluxo do lead no banco. |
+| **Infra (Cotação)** | `infra/quote/` | Adaptador HTTP (`quote-gateway.ts`) para se comunicar de forma resiliente (timeout + retries transitórios R3) com a API do `quote-service`. |
+| **Plataforma (Utilitários)** | `platform/` | Componentes transversais: `persistence.ts` (pool autopg); `trace.ts` (auditoria JSONL); `redact.ts` (redação regex de PII); `deps.ts` (container de injeção de dependências). |
+| **Composition Root** | `mastra/index.ts` | Ponto de entrada que carrega configurações, instancia o Mastra e expõe rotas HTTP (Hono) consumidas pelo Omni. |
 | — | `scripts/db.mjs` | Sobe o **autopg** (`pnpm db:up`) e garante o banco `autoseguro` |
+
 
 **`omni-simulator/`** (raiz, pacote à parte) — **stand-in do omni**, sistema externo emulado.
 Fala o contrato de fio por HTTP, **sem compartilhar código** com a solução: `omni-mock.ts`
