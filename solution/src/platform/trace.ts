@@ -1,6 +1,5 @@
 import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { loadPlatformConfig } from "../config";
 import { redact } from "./redact";
 
@@ -11,16 +10,15 @@ import { redact } from "./redact";
  * redacao de PII antes de gravar. Consumido por canal, cotacao e handoff — nao e de canal.
  */
 
-// Default ancorado na raiz do pacote (agent/logs), independente do cwd do processo
-// (o mastra dev roda com cwd diferente do emulador). Override via OMNI_LOG_DIR.
-// O caminho relativo ../../ (src/platform/ -> agent/) precisa apontar para a raiz do pacote.
+// Default ancorado no cwd do processo. `pnpm dev` (mastra dev) roda com cwd = raiz do pacote
+// `solution/`, entao o default cai em `solution/logs` de forma deterministica — sem depender do
+// layout do bundle (`import.meta.url` apontava pra dentro de `.mastra/output` e o `../../` caia
+// numa pasta errada). Override explicito via LOG_DIR (config), unica fonte de verdade.
 //
-// `LOG_DIR` e lido em import-time (antes do entrypoint validar a config completa). O override
-// vem de `loadPlatformConfig()` — parse de subconjunto que nunca lanca; o default NAO mora no
-// schema (e computado de `import.meta.url`), entao OMNI_LOG_DIR fica opcional la e o fallback
-// (join(AGENT_ROOT, "logs")) e aplicado aqui.
-const AGENT_ROOT = fileURLToPath(new URL("../../", import.meta.url));
-const LOG_DIR = loadPlatformConfig().OMNI_LOG_DIR ?? join(AGENT_ROOT, "logs");
+// `LOG_DIR` e lido em import-time (antes do entrypoint validar a config completa). O override vem
+// de `loadPlatformConfig()` — parse de subconjunto que nunca lanca; o default NAO mora no schema,
+// entao LOG_DIR fica opcional la e o fallback (cwd/logs) e aplicado aqui.
+const LOG_DIR = loadPlatformConfig().LOG_DIR ?? join(process.cwd(), "logs");
 const LOG_FILE = join(LOG_DIR, "trace.jsonl");
 
 export type TraceDirection = "inbound" | "outbound";

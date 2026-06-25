@@ -10,7 +10,7 @@ import { err, ok, type Result } from "./domain/core/result";
  * fast on error; `buildDeps(config)` then flows the validated `Config` into the infra adapters
  * (composition root), so no adapter reads `process.env` directly.
  *
- * Two platform vars (`OMNI_PG_URL`, `OMNI_LOG_DIR`) are also consumed by module-load singletons
+ * Two platform vars (`DATABASE_URL`, `LOG_DIR`) are also consumed by module-load singletons
  * (persistence `store`, trace) that run BEFORE `loadConfig()`. They read the same defaults via
  * `loadPlatformConfig()` — a never-throwing subset parse — to keep one source of truth without
  * coupling the import-time path to the required `OPENAI_API_KEY`. See those modules for detail.
@@ -33,7 +33,7 @@ const ConfigSchema = z.object({
   QUOTE_API_URL: z.string().default("http://localhost:8000"),
 
   // persistence (autopg). Default must match scripts/db.mjs.
-  OMNI_PG_URL: z
+  DATABASE_URL: z
     .string()
     .default(
       "postgresql://postgres@/autoseguro?host=/tmp/pgserve-autoseguro&port=5544",
@@ -41,7 +41,7 @@ const ConfigSchema = z.object({
 
   // trace log dir: no static default here — the real default is computed from the package root
   // at runtime in trace.ts (join(AGENT_ROOT, "logs")). Keep optional.
-  OMNI_LOG_DIR: z.string().optional(),
+  LOG_DIR: z.string().optional(),
 });
 
 export type Config = z.infer<typeof ConfigSchema>;
@@ -73,8 +73,8 @@ export function loadConfig(
  * `loadConfig()`.
  */
 const PlatformConfigSchema = ConfigSchema.pick({
-  OMNI_PG_URL: true,
-  OMNI_LOG_DIR: true,
+  DATABASE_URL: true,
+  LOG_DIR: true,
 });
 
 export type PlatformConfig = z.infer<typeof PlatformConfigSchema>;
