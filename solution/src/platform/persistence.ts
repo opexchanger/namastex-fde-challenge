@@ -1,26 +1,16 @@
 import { PostgresStore } from "@mastra/pg";
-import { loadPlatformConfig } from "../config";
+import { pool } from "./db";
 
 /**
- * Persistencia em autopg (pgserve) — Postgres 18 embarcado, binario nativo, sem docker e sem
- * credenciais (socket unix com trust). Vide spec/architecture.md §3.1.
+ * Mastra's storage backend — a CONSUMER of the shared pool (./db owns it). This serves only the
+ * framework: the Mastra `storage` slot (src/mastra/index.ts) and the agent conversation Memory
+ * (src/infra/llm/agents.ts). It is NOT the application's database handle — domain repositories
+ * query `db` from ./db directly. Both ride the same autopg engine / one pool (R7.1).
  *
- * Conexao via socket unix => auth `trust` (zero credenciais). O socket-dir e a porta sao
- * fixados pelo script `pnpm db:up` (scripts/db.mjs); o default abaixo precisa casar com ele.
- * Suba o banco com `pnpm db:up` antes de `pnpm dev`.
- *
- * `store` e um singleton de import-time: roda ANTES do entrypoint validar a config completa. Por
- * isso a URL (+ default) vem de `loadPlatformConfig()` — um parse de subconjunto que nunca lanca
- * (sem campos obrigatorios), mantendo a config como fonte unica dos defaults sem acoplar este
- * import ao `OPENAI_API_KEY` obrigatorio. A validacao fail-fast completa segue no entrypoint.
- */
-export const connectionString = loadPlatformConfig().OMNI_PG_URL;
-
-/**
- * Uma unica instancia (um pool) compartilhada entre o storage do Mastra e a memoria do agente
- * — o mesmo engine autopg serve os dois stores (R7.1).
+ * Passing a pre-built `pool` (instead of a connectionString) makes the sharing explicit and keeps
+ * Mastra from opening a second connection. `store.close()` will NOT close this pool — ./db owns it.
  */
 export const store = new PostgresStore({
   id: "autoseguro-pg",
-  connectionString,
+  pool,
 });
