@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from "zod";
 
 /**
  * Contrato de fio (wire format) do omni — espelha exatamente o que o *webhook provider*
@@ -29,7 +29,9 @@ export const executionContextSchema = z.object({
     .optional(),
   // session.id = chave de sessao JA calculada pela strategy da instance (per_user/per_chat/...).
   // Use-a como chave de memoria/contexto da conversa — nao invente a sua.
-  session: z.object({ id: z.string(), strategy: z.string().optional() }).optional(),
+  session: z
+    .object({ id: z.string(), strategy: z.string().optional() })
+    .optional(),
   trace: z.object({ id: z.string() }).optional(),
 });
 
@@ -57,7 +59,7 @@ export const webhookPayloadSchema = z.object({
     personId: z.string().optional(), // UUID interno (identity graph) ou undefined
   }),
   content: z.object({
-    text: z.string().default(''),
+    text: z.string().default(""),
     emoji: z.string().nullish(),
   }),
   traceId: z.string(),
