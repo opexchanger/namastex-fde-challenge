@@ -20,7 +20,7 @@ The single source of truth for which branch a turn takes (R7.1). All English.
 
 | Value | Meaning | R |
 |-------|---------|---|
-| `collecting` | gathering the profile; carries the `cepAsked` sub-flag | R1, R1.1 |
+| `collecting` | gathering the profile; |
 | `quoting` | a `/quote` is in flight; one call per chat, inbound buffered until it resolves | R9 |
 | `quoted` | priced (terminal) | R2, R4 |
 | `refused` | service said no by its acceptance rules (terminal) | R4 |

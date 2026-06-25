@@ -64,15 +64,9 @@ mapping in [glossary.md](glossary.md)):
 - `plano_id` — defaults to `essencial`; `data_inicio` — optional pro-rata. Neither gates.
 
 **Profile-complete gate** = `age` valid AND `carYear` valid AND `carModel` present AND
-(`cep` present OR `cepAsked` is true). Computed by the backend from structured extraction output —
+`cep` present. Computed by the backend from structured extraction output —
 never by the agent asserting "I have enough." Implemented in [Lead.canReceiveQuote()](../../src/domain/models/lead.ts#L46-L53).
 
-**Why cep is in the gate (R1.1):** quoting without cep silently applies region multiplier 1.0
-and can **underprice by up to 30%** on a real lead (e.g. dataset `conv_00000`, cep prefix `26`,
-a high-risk prefix → 1.30 surcharge). The rubric's #1 axis is "quote correctly on the happy
-path," so an unasked cep is a wrong quote, not a minor omission. We still allow quoting without
-cep — but **only after it was explicitly asked and the lead omitted/declined it** (`cepAsked`
-flag, R7.1). Never quote with an un-asked cep.
 
 ## R2 — Price integrity (provenance, spoken price)
 
@@ -154,7 +148,7 @@ quote (only `idade`, `veiculo_ano`, `cep`).
     Both LLM runs are **readOnly**; the code owns thread writes via `saveMessages` — the redacted
     lead message enters once per turn (idempotent on `event.id`), each voice output as an
     assistant turn.
-  - *Structured profile + flow-state* (`{idade, ano, cep, plano}` + flags `cepAsked`,
+  - *Structured Lead Profile & Status (Lead State)* (`{idade, ano, cep, plano}`,
     `quoteInFlight` + `status: collecting | quoting | quoted | refused | escalated`) →
     backend store. The R1 gate, R4 branch, and R9 concurrency guard read **this**, never the
     prose history.
@@ -189,7 +183,7 @@ that window, arriving as a fresh webhook. omni's debounce protects *within* a tu
   send a light re-ack ("já estou calculando, só um instante"). Do not process it as a turn yet.
 - **R9.3** When the in-flight quote resolves (and its result is pushed), **drain** the buffer:
   run the normal pipeline over the buffered message(s) in order.
-- **R9.4** The guard keys on the backend flow-state (`quoteInFlight`, R7.1), not on prose or
+- **R9.4** The guard keys on the backend Lead state (`quoteInFlight`, R7.1), not on prose or
   on omni — it is ours to enforce.
 
 ---
