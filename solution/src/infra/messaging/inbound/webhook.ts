@@ -1,6 +1,7 @@
 import { redact } from "../../../domain/models/redact";
 import processIncomingMessage from "../../../usecase/process-incoming-message";
 import type { Deps } from "../../deps";
+import { enqueue } from "../../serial-by-key";
 import { trace } from "../../trace";
 import { type WebhookPayload, webhookPayloadSchema } from "./schema";
 
@@ -14,7 +15,8 @@ import { type WebhookPayload, webhookPayloadSchema } from "./schema";
  * This is the ONE place that knows omni's wire shape — the "omni dies as an internal concept the
  * moment we receive its payload." It authenticates, deduplicates, REDACTS at ingress (R6.1), maps
  * the payload to the domain (`leadId`, `leadMessage`, `isMedia`), persists the channel route (C3),
- * and fires `void processIncomingMessage(...)`. Every flow decision lives in the use case.
+ * and serializes turns per lead via `enqueue(leadId, ...)` (R9). Every flow decision lives in the
+ * use case.
  *
  * TRANSPORT-AGNOSTIC: speaks a minimal WebhookRequest/WebhookResult; the bind to the HTTP server
  * lives in the composition root (src/mastra/index.ts).
@@ -113,15 +115,23 @@ export async function omniWebhookHandler(
     text: leadMessage,
   });
 
-  // Fire-and-forget: kick off processing and ACK now. Errors never bring down the ACK.
-  void processIncomingMessage(
-    {
-      leadId,
-      leadMessage,
-      isMedia: isMediaMarker(payload.content.text),
-      traceId,
-    },
-    deps,
+  // R9 — Serialized per-lead: one turn at a time per chat. ACK is still immediate;
+  // the lane runs in the background. See src/infra/serial-by-key.ts.
+  //
+  // Ordering caveat: strict arrival-order requires reaching enqueue() in arrival order.
+  // Two awaits precede this point (req.json, channelAddressBook.remember). In practice a
+  // single chat's messages arrive sequentially, so order holds. If airtight ordering is
+  // ever needed, enqueue earlier (capture order before the awaits).
+  void enqueue(leadId, () =>
+    processIncomingMessage(
+      {
+        leadId,
+        leadMessage,
+        isMedia: isMediaMarker(payload.content.text),
+        traceId,
+      },
+      deps,
+    ),
   ).catch((err) => {
     trace({
       kind: "error",

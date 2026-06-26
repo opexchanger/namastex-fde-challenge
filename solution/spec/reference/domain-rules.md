@@ -153,9 +153,8 @@ quote (only `idade`, `veiculo_ano`, `cep`).
     lead message enters once per turn (idempotent on `event.id`), each voice output as an
     assistant turn.
   - *Structured Lead Profile & Status (Lead State)* (`{idade, ano, cep, plano}`,
-    `quoteInFlight` + `status: collecting | quoting | quoted | refused | escalated`) →
-    backend store. The R1 gate, R4 branch, and R9 concurrency guard read **this**, never the
-    prose history.
+    `status: collecting | quoting | quoted | refused | invalid_data | escalated`) →
+    backend store. The R1 gate and R4 branch read **this**, never the prose history.
 - **R7.2** Every event appends to a trace, correlated by `traceId` + `chatId`: inbound msg,
   outbound msg, each quote attempt (status + attempts + premio if quoted), handoff, error.
 - **R7.3** The trace is the audit record for "what happened" — one full run is a deliverable.
@@ -176,21 +175,21 @@ do not process media — we degrade with elegance.
   (`needsHuman`, R5.2).
 - **R8.4** Media never advances the profile or trips the gate (R1) on its own.
 
-## R9 — Per-chat concurrency (in-flight quote)
+## R9 — Per-chat turn serialization (ingress-level)
 
-A quote turn can take 20s+ (retries + backoff, R3). The lead may send another message during
-that window, arriving as a fresh webhook. omni's debounce protects *within* a turn, not
-*between* turns during a long wait.
+One turn per chat at a time. Serialized at the inbound boundary (webhook adapter), not in the
+use case. Status-agnostic — applies regardless of `LeadStatus`.
 
-- **R9.1** At most **one** quote call in flight per chat. While `quoteInFlight` is true, an
-  inbound message must **not** start a pipeline that fires a second `/quote`.
-- **R9.2** Inbound during `status=quoting` → **buffer** the message (persist it); the voice reads
-  `status=quoting` from the note and acknowledges naturally (no scripted re-ack string). Do not
-  process it as a turn yet.
-- **R9.3** When the in-flight quote resolves (and its result is pushed), **drain** the buffer:
-  run the normal pipeline over the buffered message(s) in order.
-- **R9.4** The guard keys on the backend Lead state (`quoteInFlight`, R7.1), not on prose or
-  on omni — it is ours to enforce.
+- **R9.1** The inbound adapter enqueues each turn into a per-lead serial lane
+  ([serial-by-key.ts](../../src/infra/serial-by-key.ts)). Turn N (including all its memory
+  writes and outbound messages) completes before turn N+1 begins.
+- **R9.2** The lane is in-memory (`Map<key, Promise>`). Known boundaries:
+  - A crash mid-queue loses pending turns.
+  - Two server instances each keep their own lane (no cross-instance serialization).
+  For durability / multi-instance, replace with a DB-backed queue + worker.
+- **R9.3** Errors in one turn do not wedge the lane or drop subsequent turns — each task is
+  isolated (`.then(task, task)` pattern).
+- **R9.4** The use case assumes serial invocation per lead; it does NOT contain locking.
 
 ---
 
