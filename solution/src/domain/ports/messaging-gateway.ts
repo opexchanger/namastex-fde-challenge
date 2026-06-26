@@ -14,4 +14,3 @@ export interface MessagingGateway {
   send(leadId: string, text: string): Promise<void>;
   notifyOperator(summary: LeadCaseSummary, reason: string): Promise<void>;
 }
-

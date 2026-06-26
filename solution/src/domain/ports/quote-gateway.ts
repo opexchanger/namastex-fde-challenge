@@ -25,8 +25,8 @@ export type QuoteFigures = {
 /** Discriminated outcome — HTTP→status translation and R3 resilience live inside the adapter. */
 export type QuoteOutcome =
   | { status: "quoted"; figures: QuoteFigures }
-  | { status: "refused"; reason: string }
-  | { status: "invalid_data" }
+  | { status: "refused"; refusedReason: string }
+  | { status: "invalid_data"; reason: string }
   | { status: "unavailable" };
 
 export interface QuoteGateway {

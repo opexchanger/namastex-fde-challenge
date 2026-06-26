@@ -1,11 +1,10 @@
 import type { Config } from "../config";
-import type { InboundBuffer } from "../domain/ports/inbound-buffer";
 import type { MessagingGateway } from "../domain/ports/messaging-gateway";
 import type { PerceptionAgent } from "../domain/ports/perception-agent";
 import type { QuoteGateway } from "../domain/ports/quote-gateway";
 import type { VoiceAgent } from "../domain/ports/voice-agent";
 import type { LeadRepository } from "../domain/repository/lead";
-import type { ChannelAddressBook } from "./messaging/outbound/channel-address-book";
+import type { ChannelAddressBook } from "./database/pg-channel-address-book";
 
 /**
  * What the composition root injects into the use case and the infra adapters. Mostly domain ports
@@ -21,7 +20,6 @@ export interface Deps {
   quoteGateway: QuoteGateway;
   voiceAgent: VoiceAgent;
   messagingGateway: MessagingGateway;
-  inboundBuffer: InboundBuffer;
   /** Channel-side leadId→address map; written by the inbound webhook adapter (C3). */
   channelAddressBook: ChannelAddressBook;
 }

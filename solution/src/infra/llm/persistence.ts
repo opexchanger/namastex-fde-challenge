@@ -1,3 +1,4 @@
+import { Memory } from "@mastra/memory";
 import { PostgresStore } from "@mastra/pg";
 import { pool } from "../db";
 
@@ -13,4 +14,9 @@ import { pool } from "../db";
 export const store = new PostgresStore({
   id: "autoseguro-pg",
   pool,
+});
+
+export const conversationMemory = new Memory({
+  storage: store,
+  options: { lastMessages: 12 },
 });

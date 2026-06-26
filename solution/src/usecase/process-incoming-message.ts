@@ -1,8 +1,6 @@
 import { Lead } from "../domain/models/lead";
-import type { Situation } from "../domain/models/situation";
-import type { BufferedMessage } from "../domain/ports/inbound-buffer";
 import type { LeadCaseSummary } from "../domain/ports/messaging-gateway";
-import type { VoiceProfile } from "../domain/ports/voice-agent";
+import type { LeadContext } from "../domain/ports/voice-agent";
 import type { Deps } from "../infra/deps";
 
 export type ProcessIncomingMessageInput = {
@@ -21,28 +19,19 @@ export default async function processIncomingMessage(
 
   if (lead.isEscalatedToHuman()) return;
 
-  // R9.2: já existe uma cotação em andamento para este lead — bufferiza a mensagem e re-ack;
-  // não inicia um segundo pipeline. Drenada em ordem quando a cotação resolve (R9.3).
-  if (lead.isQuoting()) {
-    await deps.inboundBuffer.buffer(lead.id, bufferable(input));
-    return speak(lead, { kind: "quoting" }, deps);
-  }
+  // Already quoted: don't re-quote — just converse. The agent sees the quote in history + state.
+  if (lead.isQuoted()) return speak(lead, deps, input.leadMessage);
 
-  // já cotado, mas ainda manda mensagem → nudge de re-engajamento
-  if (lead.isQuoted())
-    return speak(lead, { kind: "already_quoted" }, deps, input.leadMessage);
-
-  // R8: mídia não avança o perfil
-  if (input.isMedia) return speak(lead, { kind: "ask_for_text" }, deps);
-
-  const perceptionResult = await deps.perceptionAgent.perform(
+  const extractMessageDataResult = await deps.perceptionAgent.perform(
     input.leadId,
     input.leadMessage,
   );
-  if (perceptionResult.isErr())
-    return speak(lead, { kind: "error" }, deps, input.leadMessage);
+  // Perception itself failed: let the voice reply to the raw turn from history — no data merged this
+  // turn, the lead simply restates. No special "error" state; the agent handles it naturally.
+  if (extractMessageDataResult.isErr())
+    return speak(lead, deps, input.leadMessage);
 
-  const extractedData = perceptionResult.value;
+  const extractedData = extractMessageDataResult.value;
 
   lead.mergeData(extractedData);
 
@@ -54,108 +43,61 @@ export default async function processIncomingMessage(
     );
   }
 
-  // GATE R1
   if (!lead.canReceiveQuote()) {
-    const missing = lead.missingFields();
     await deps.leadRepository.save(lead);
-    return speak(lead, { kind: "collect", missing }, deps, input.leadMessage);
+    return speak(lead, deps, input.leadMessage);
   }
 
-  // QUOTE PATH — R9.1 lock atômico: vence collecting→quoting. Quem perde a corrida bufferiza.
-  const acquired = await deps.leadRepository.tryBeginQuote(lead.id);
-  if (!acquired) {
-    await deps.inboundBuffer.buffer(lead.id, bufferable(input));
-    return speak(lead, { kind: "quoting" }, deps);
+  const acquiredQuoteLock = await deps.leadRepository.tryBeginQuote(lead.id);
+  if (!acquiredQuoteLock) {
+    // Another turn is mid-quote. Reload to reflect the true (quoting) state and let the agent
+    // acknowledge it naturally — no scripted "estamos calculando".
+    const current = (await deps.leadRepository.load(lead.id)) ?? lead;
+    return speak(current, deps);
   }
-  lead.startQuoting(); // sincroniza o in-memory com o lock no banco
+
+  lead.startQuoting();
   await deps.leadRepository.save(lead);
 
-  try {
-    // ack (§6) — desacopla a UX da latência (a chamada pode levar até ~20s). Se a voz cair, o
-    // speak já escalou operator-only (lead vira escalated) — não seguimos para a cotação.
-    await speak(lead, { kind: "quoting" }, deps);
-    if (!lead.isEscalatedToHuman()) {
-      const outcome = await deps.quoteGateway.request({
-        age: lead.age!,
-        carModel: lead.carModel!,
-        carYear: lead.carYear!,
-        ...(lead.cep ? { cep: lead.cep } : {}),
-      });
+  await speak(lead, deps);
 
-      // BRANCH R4 — o código decide, nunca o agente.
-      switch (outcome.status) {
-        case "quoted":
-          lead.receiveQuote();
-          await deps.leadRepository.save(lead);
-          await speak(
-            lead,
-            { kind: "quote_ready", figures: outcome.figures },
-            deps,
-            input.leadMessage,
-          );
-          break;
-        case "refused":
-          lead.refuse(outcome.reason);
-          await deps.leadRepository.save(lead);
-          await speak(
-            lead,
-            { kind: "refused", reason: outcome.reason },
-            deps,
-            input.leadMessage,
-          );
-          break;
-        case "invalid_data":
-          lead.returnToCollecting();
-          await deps.leadRepository.save(lead);
-          await speak(lead, { kind: "invalid_data" }, deps, input.leadMessage);
-          break;
-        case "unavailable":
-          await escalate(lead, "quote unavailable after retries", deps);
-          break;
-      }
-    }
-  } finally {
-    // R9.3 — drena as mensagens que chegaram na janela, em ordem, pelo pipeline normal.
-    const buffered = await deps.inboundBuffer.drain(lead.id);
-    for (const next of buffered) {
-      await processIncomingMessage(
-        {
-          leadId: lead.id,
-          leadMessage: next.leadMessage,
-          isMedia: next.isMedia,
-        },
-        deps,
-      );
-    }
+  const quoteResult = await deps.quoteGateway.request({
+    age: lead.age!,
+    carModel: lead.carModel!,
+    carYear: lead.carYear!,
+    cep: lead.cep!,
+  });
+
+  switch (quoteResult.status) {
+    case "quoted":
+      lead.receiveQuote(quoteResult.figures);
+      await deps.leadRepository.save(lead);
+      await speak(lead, deps, input.leadMessage);
+      break;
+    case "refused":
+      lead.refuse(quoteResult.refusedReason);
+      await deps.leadRepository.save(lead);
+      await speak(lead, deps, input.leadMessage);
+      break;
+    case "invalid_data":
+      lead.markInvalidData(quoteResult.reason);
+      await deps.leadRepository.save(lead);
+      await speak(lead, deps, input.leadMessage);
+      break;
+    case "unavailable":
+      await escalate(lead, "quote unavailable after retries", deps);
+      break;
   }
 }
 
-/** Reduz o input ao mínimo para reprocessar o turno depois (R9.2). */
-function bufferable(input: ProcessIncomingMessageInput): BufferedMessage {
-  return {
-    leadMessage: input.leadMessage,
-    ...(input.isMedia ? { isMedia: true } : {}),
-  };
-}
-
-/**
- * A boca única: o único agente de voz, chamado de um único lugar. `leadText` (a mensagem do lead
- * neste turno) ancora a escrita na memória — quando presente, a voz persiste o par lead→resposta;
- * sem ele (acks de `quoting`, handoff) a voz fala mas não grava no histórico.
- */
-async function speak(
-  lead: Lead,
-  situation: Situation,
-  deps: Deps,
-  leadText?: string,
-): Promise<void> {
+async function speak(lead: Lead, deps: Deps, leadText?: string): Promise<void> {
   try {
     const reply = await deps.voiceAgent.perform(
       lead.id,
-      situation,
-      toVoiceProfile(lead),
+      toLeadContext(lead),
       leadText,
     );
+
     await deps.messagingGateway.send(lead.id, reply);
   } catch {
     // voz fora → handoff operator-only (sem string ao lead, sem recursão)
@@ -174,11 +116,7 @@ async function escalate(
   await deps.messagingGateway.notifyOperator(toCaseSummary(lead), reason);
   if (operatorOnly) return;
   try {
-    const reply = await deps.voiceAgent.perform(
-      lead.id,
-      { kind: "handoff" },
-      toVoiceProfile(lead),
-    );
+    const reply = await deps.voiceAgent.perform(lead.id, toLeadContext(lead));
     await deps.messagingGateway.send(lead.id, reply);
   } catch {
     // operador já notificado — não tenta de novo
@@ -187,12 +125,18 @@ async function escalate(
 
 // ---- presenters: domínio → DTOs das portas (não é responsabilidade da entidade) ----
 
-function toVoiceProfile(lead: Lead): VoiceProfile {
+function toLeadContext(lead: Lead): LeadContext {
   return {
+    status: lead.status,
     age: lead.age ?? null,
     cep: lead.cep ?? null,
     carModel: lead.carModel ?? null,
     carYear: lead.carYear ?? null,
+    missing: lead.missingFields(),
+    figures: lead.figures,
+    refusedReason: lead.refusedReason ?? null,
+    invalidReason: lead.invalidReason ?? null,
+    escalatedReason: lead.escalatedReason ?? null,
   };
 }
 

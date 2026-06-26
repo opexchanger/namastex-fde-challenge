@@ -1,8 +1,11 @@
+import type { QuoteFigures } from "../ports/quote-gateway";
+
 export type LeadStatus =
   | "collecting"
   | "quoting"
   | "quoted"
   | "refused"
+  | "invalid_data"
   | "escalated";
 
 export type QuoteRequiredField = "age" | "cep" | "carModel" | "carYear";
@@ -15,8 +18,13 @@ type LeadAttrs = {
   carModel?: string;
   carYear?: string;
   quotedAt?: Date | null;
+  /** Figures from the 200 /quote payload, persisted once quoted (R2.1 source of truth). */
+  quoteFigures?: QuoteFigures | null;
   refusedAt?: Date | null;
   refusedReason?: string;
+  invalidAt?: Date | null;
+  /** Why the /quote service rejected the data (400 detalhe) — feeds the reconfirm turn. */
+  invalidReason?: string;
   escalatedToHumanAt?: Date | null;
   escalatedToHumanReason?: string;
 };
@@ -93,15 +101,25 @@ export class Lead {
   }
 
   startQuoting() {
-    this.ensure("collecting");
+    // Re-quote after a bounce is legitimate: invalid_data is "collecting, last attempt rejected".
+    if (
+      this.attrs.status !== "collecting" &&
+      this.attrs.status !== "invalid_data"
+    ) {
+      throw new Error(
+        `invalid transition: expected collecting|invalid_data, got ${this.attrs.status}`,
+      );
+    }
     this.attrs.status = "quoting";
+    this.attrs.invalidAt = null;
+    this.attrs.invalidReason = undefined;
   }
 
-  receiveQuote() {
+  receiveQuote(figures: QuoteFigures) {
     this.ensure("quoting");
     this.attrs.status = "quoted";
     this.attrs.quotedAt = new Date();
-    // once we know the quote format we can store it here
+    this.attrs.quoteFigures = figures;
   }
 
   refuse(reason: string) {
@@ -111,9 +129,13 @@ export class Lead {
     this.attrs.refusedReason = reason;
   }
 
-  returnToCollecting() {
+  /** /quote rejected the data (400). Becomes a real state carrying the reason — the agent reads it
+   * and asks the lead to reconfirm, on its own. */
+  markInvalidData(reason: string) {
     this.ensure("quoting");
-    this.attrs.status = "collecting";
+    this.attrs.status = "invalid_data";
+    this.attrs.invalidAt = new Date();
+    this.attrs.invalidReason = reason;
   }
 
   escalateToHuman(reason: string) {
@@ -130,16 +152,16 @@ export class Lead {
     return this.attrs.status === "collecting";
   }
 
-  isQuoting() {
-    return this.attrs.status === "quoting";
-  }
-
   isQuoted() {
     return this.attrs.status === "quoted";
   }
 
   isRefused() {
     return this.attrs.status === "refused";
+  }
+
+  isInvalidData() {
+    return this.attrs.status === "invalid_data";
   }
 
   isEscalatedToHuman() {
@@ -164,5 +186,21 @@ export class Lead {
 
   get carYear() {
     return this.attrs.carYear;
+  }
+
+  get figures() {
+    return this.attrs.quoteFigures ?? null;
+  }
+
+  get refusedReason() {
+    return this.attrs.refusedReason;
+  }
+
+  get invalidReason() {
+    return this.attrs.invalidReason;
+  }
+
+  get escalatedReason() {
+    return this.attrs.escalatedToHumanReason;
   }
 }

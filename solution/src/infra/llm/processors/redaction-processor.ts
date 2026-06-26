@@ -1,5 +1,5 @@
 import type { OutputProcessor } from "@mastra/core/processors";
-import { redact } from "../../domain/models/redact";
+import { redact } from "../../../domain/models/redact";
 
 /**
  * R6.3 as a STORAGE guarantee. Mastra runs output processors BEFORE memory persists the turn

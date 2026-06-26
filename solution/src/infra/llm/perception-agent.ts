@@ -5,8 +5,8 @@ import type {
   PerceptionError,
 } from "../../domain/ports/perception-agent";
 import { trace } from "../trace";
-import { extractionAgent } from "./agents";
-import { type Extraction, extractionSchema } from "./extraction-schema";
+import { perceptionAgent } from "./agents/perception-agent";
+import { type Extraction, extractionSchema } from "./schemas/extraction-schema";
 
 /**
  * PerceptionAgent adapter — drives the readOnly extraction run and maps the extraction shape
@@ -24,7 +24,7 @@ export class MastraPerceptionAgent implements PerceptionAgent {
     text: string,
   ): Promise<Result<ExtractedContext, PerceptionError>> {
     try {
-      const result = await extractionAgent.generate(
+      const result = await perceptionAgent.generate(
         text.trim() || "[mensagem sem texto]", // placeholder for an empty/media-only turn
         {
           memory: {

@@ -3,7 +3,10 @@ import type { ContextWithMastra } from "@mastra/core/server";
 import { registerApiRoute } from "@mastra/core/server";
 import { buildDeps } from "../composition";
 import { loadConfig } from "../config";
-import { extractionAgent, voiceAgent } from "../infra/llm/agents";
+import { migrate } from "../infra/database/schema";
+import { db } from "../infra/db";
+import { perceptionAgent } from "../infra/llm/agents/perception-agent";
+import { voiceAgent } from "../infra/llm/agents/voice-agent";
 import { store } from "../infra/llm/persistence";
 import {
   omniWebhookHandler,
@@ -23,6 +26,11 @@ if (configResult.isErr()) {
     .join("; ");
   throw new Error(`config inválida: ${issues}`);
 }
+// Apply the schema ONCE before any route serves — the single boot-time migration that replaces the
+// old lazy per-adapter `ensure()`. Top-level await: the module is the composition root, so the
+// instance below is only built after the tables exist.
+await migrate(db);
+
 const deps = buildDeps(configResult.value);
 
 /** Hono <-> channel-handler adapter. The omni handler is transport-agnostic; this is the only
@@ -37,7 +45,7 @@ function toResponse(result: WebhookResult): Response {
 }
 
 export const mastra = new Mastra({
-  agents: { extractionAgent, voiceAgent },
+  agents: { perceptionAgent, voiceAgent },
   storage: store,
   server: {
     apiRoutes: [

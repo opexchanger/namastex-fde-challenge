@@ -1,11 +1,10 @@
 import type { Config } from "./config";
+import { PgChannelAddressBook } from "./infra/database/pg-channel-address-book";
+import { PgLeadRepository } from "./infra/database/pg-lead-repository";
 import type { Deps } from "./infra/deps";
 import { MastraPerceptionAgent } from "./infra/llm/perception-agent";
 import { MastraVoiceAgent } from "./infra/llm/voice-agent";
-import { PgChannelAddressBook } from "./infra/messaging/outbound/channel-address-book";
-import { OmniMessagingGateway } from "./infra/messaging/outbound/messaging-gateway";
-import { PgInboundBuffer } from "./infra/pg/inbound-buffer";
-import { PgLeadRepository } from "./infra/pg/lead-repository";
+import { OmniMessagingGateway } from "./infra/messaging/outbound/omni-messaging-gateway";
 import { HttpQuoteGateway } from "./infra/quote/quote-gateway";
 
 /**
@@ -33,7 +32,6 @@ export function buildDeps(config: Config): Deps {
       config.OPERATOR_NUMBER,
       channelAddressBook,
     ),
-    inboundBuffer: new PgInboundBuffer(),
     channelAddressBook,
   };
 }

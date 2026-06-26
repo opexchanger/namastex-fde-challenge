@@ -33,9 +33,15 @@ function toOutcome(r: QuoteResult): QuoteOutcome {
     case "quoted":
       return { status: "quoted", figures: toFigures(r.payload) };
     case "refused":
-      return { status: "refused", reason: r.reason ?? "regras de aceitação" };
+      return {
+        status: "refused",
+        refusedReason: r.reason ?? "regras de aceitação",
+      };
     case "invalid_data":
-      return { status: "invalid_data" };
+      return {
+        status: "invalid_data",
+        reason: r.reason ?? "dados inválidos para cotação",
+      };
     case "unavailable":
       return { status: "unavailable" };
   }
