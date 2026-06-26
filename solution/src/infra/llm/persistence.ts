@@ -1,5 +1,5 @@
 import { PostgresStore } from "@mastra/pg";
-import { pool } from "./db";
+import { pool } from "../db";
 
 /**
  * Mastra's storage backend — a CONSUMER of the shared pool (./db owns it). This serves only the

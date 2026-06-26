@@ -5,7 +5,7 @@ import type { PerceptionAgent } from "../domain/ports/perception-agent";
 import type { QuoteGateway } from "../domain/ports/quote-gateway";
 import type { VoiceAgent } from "../domain/ports/voice-agent";
 import type { LeadRepository } from "../domain/repository/lead";
-import type { ChannelAddressBook } from "../infra/messaging/outbound/channel-address-book";
+import type { ChannelAddressBook } from "./messaging/outbound/channel-address-book";
 
 /**
  * What the composition root injects into the use case and the infra adapters. Mostly domain ports

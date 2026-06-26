@@ -1,4 +1,5 @@
 import type { Config } from "./config";
+import type { Deps } from "./infra/deps";
 import { MastraPerceptionAgent } from "./infra/llm/perception-agent";
 import { MastraVoiceAgent } from "./infra/llm/voice-agent";
 import { PgChannelAddressBook } from "./infra/messaging/outbound/channel-address-book";
@@ -6,7 +7,6 @@ import { OmniMessagingGateway } from "./infra/messaging/outbound/messaging-gatew
 import { PgInboundBuffer } from "./infra/pg/inbound-buffer";
 import { PgLeadRepository } from "./infra/pg/lead-repository";
 import { HttpQuoteGateway } from "./infra/quote/quote-gateway";
-import type { Deps } from "./platform/deps";
 
 /**
  * Composition root — the ONE place that depends on infra. Wires every domain port to its concrete

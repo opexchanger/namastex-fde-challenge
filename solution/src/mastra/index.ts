@@ -4,12 +4,12 @@ import { registerApiRoute } from "@mastra/core/server";
 import { buildDeps } from "../composition";
 import { loadConfig } from "../config";
 import { extractionAgent, voiceAgent } from "../infra/llm/agents";
+import { store } from "../infra/llm/persistence";
 import {
   omniWebhookHandler,
   omniWebhookHealth,
   type WebhookResult,
 } from "../infra/messaging/inbound/webhook";
-import { store } from "../platform/persistence";
 
 /**
  * Composition root (lives here by Mastra CLI convention — `mastra dev`/`build` resolve the

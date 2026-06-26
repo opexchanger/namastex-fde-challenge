@@ -2,7 +2,7 @@ import type {
   LeadCaseSummary,
   MessagingGateway,
 } from "../../../domain/ports/messaging-gateway";
-import { trace } from "../../../platform/trace";
+import { trace } from "../../trace";
 import type { ChannelAddressBook } from "./channel-address-book";
 
 /** omni REST connection config — sourced from the validated `Config` at the composition root. */

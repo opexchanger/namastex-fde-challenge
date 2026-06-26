@@ -1,7 +1,7 @@
-import type { Deps } from "../../../platform/deps";
-import { redact } from "../../../platform/redact";
-import { trace } from "../../../platform/trace";
+import { redact } from "../../../domain/models/redact";
 import processIncomingMessage from "../../../usecase/process-incoming-message";
+import type { Deps } from "../../deps";
+import { trace } from "../../trace";
 import { type WebhookPayload, webhookPayloadSchema } from "./schema";
 
 /**
@@ -43,7 +43,9 @@ export async function omniWebhookHandler(
   req: WebhookRequest,
   deps: Deps,
 ): Promise<WebhookResult> {
-  if (!isAuthorized(req.header("authorization"), deps.config.OMNI_WEBHOOK_SECRET)) {
+  if (
+    !isAuthorized(req.header("authorization"), deps.config.OMNI_WEBHOOK_SECRET)
+  ) {
     trace({ kind: "error", error: "unauthorized" });
     return { status: 401, body: { error: "unauthorized" } };
   }
@@ -82,21 +84,25 @@ export async function omniWebhookHandler(
   }
 
   // C3 — persist the leadId→channel address mapping so the messaging gateway can reach the lead.
-  await deps.channelAddressBook.remember(leadId, {
-    instanceId: payload.instance.id,
-    address: payload.chat.id,
-    ...(payload.executionContext?.source?.messageId
-      ? { replyTo: payload.executionContext.source.messageId }
-      : {}),
-  }).catch((err) => {
-    trace({
-      kind: "error",
-      traceId,
-      chatId: leadId,
-      error:
-        err instanceof Error ? err.message : "failed to persist channel route",
+  await deps.channelAddressBook
+    .remember(leadId, {
+      instanceId: payload.instance.id,
+      address: payload.chat.id,
+      ...(payload.executionContext?.source?.messageId
+        ? { replyTo: payload.executionContext.source.messageId }
+        : {}),
+    })
+    .catch((err) => {
+      trace({
+        kind: "error",
+        traceId,
+        chatId: leadId,
+        error:
+          err instanceof Error
+            ? err.message
+            : "failed to persist channel route",
+      });
     });
-  });
 
   trace({
     kind: "message",

@@ -1,7 +1,7 @@
 import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { loadPlatformConfig } from "../config";
-import { redact } from "./redact";
+import { redact } from "../domain/models/redact";
 
 /**
  * Trace estruturado append-only (JSONL) — concern transversal de observabilidade. Atende o

@@ -3,7 +3,7 @@ import type { Situation } from "../domain/models/situation";
 import type { BufferedMessage } from "../domain/ports/inbound-buffer";
 import type { LeadCaseSummary } from "../domain/ports/messaging-gateway";
 import type { VoiceProfile } from "../domain/ports/voice-agent";
-import type { Deps } from "../platform/deps";
+import type { Deps } from "../infra/deps";
 
 export type ProcessIncomingMessageInput = {
   leadId: string;

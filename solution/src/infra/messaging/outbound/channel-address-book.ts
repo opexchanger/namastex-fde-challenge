@@ -1,4 +1,4 @@
-import { db } from "../../../platform/db";
+import { db } from "../../db";
 
 /**
  * Channel address book (C3) — the persistent state of the Anti-Corruption Layer between the domain
