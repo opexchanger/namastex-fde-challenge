@@ -32,12 +32,13 @@ const ConfigSchema = z.object({
   // external /quote service.
   QUOTE_API_URL: z.string().default("http://localhost:8000"),
 
-  // persistence (autopg). Default must match scripts/db.mjs.
+  // persistence (autopg). TCP-localhost form: one URL that node-pg AND Bun.SQL (pgserve's admin pool)
+  // both parse — the socket form (`@/db?host=...`) has an empty host that Bun's WHATWG URL parser
+  // rejects. pgserve's TCP listener is `--auth-host=password` (socket is trust), so the URL carries
+  // the default password `postgres`. Default must match scripts/db.mjs.
   DATABASE_URL: z
     .string()
-    .default(
-      "postgresql://postgres@/autoseguro?host=/tmp/pgserve-autoseguro&port=5544",
-    ),
+    .default("postgresql://postgres:postgres@127.0.0.1:5544/autoseguro"),
 
   // trace log dir: no static default here — the real default is computed from the package root
   // at runtime in trace.ts (join(AGENT_ROOT, "logs")). Keep optional.

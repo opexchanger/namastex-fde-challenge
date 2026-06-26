@@ -1,4 +1,5 @@
 import { Lead, type LeadStatus } from "../../domain/models/lead";
+import type { QuoteFigures } from "../../domain/ports/quote-gateway";
 import type { LeadRepository } from "../../domain/repository/lead";
 import { db } from "../db";
 
@@ -9,34 +10,10 @@ import { db } from "../db";
  * Persiste so o DOSSIE de cotacao + estado/flags de fluxo: NENHUMA PII em repouso (R6.2).
  * nome/telefone sao contexto ambiente do canal (chegam no payload a cada turno), nunca gravados.
  *
- * DDL propria, memoizada (idempotente): a primeira chamada cria a tabela; as demais aguardam a
- * mesma promise. Toda operacao publica chama `ensure()` antes — nao dependemos de ordem de boot.
+ * Schema (DDL) NAO mora aqui: e aplicado uma vez no boot por `infra/pg/schema.ts#migrate`. Este
+ * adapter so consulta — assume a tabela existente (querying e schema lifecycle sao concerns
+ * separados). Vide spec/reference/storage.md.
  */
-
-let ready: Promise<void> | null = null;
-function ensure(): Promise<void> {
-  if (!ready) {
-    ready = db
-      .none(`
-			CREATE TABLE IF NOT EXISTS leads (
-				id                        text PRIMARY KEY,
-				status                    text NOT NULL DEFAULT 'collecting',
-				age                       text,
-				cep                       text,
-				car_model                 text,
-				car_year                  text,
-				quoted_at                 timestamptz,
-				refused_at                timestamptz,
-				refused_reason            text,
-				escalated_to_human_at     timestamptz,
-				escalated_to_human_reason text,
-				updated_at                timestamptz NOT NULL DEFAULT now()
-			);
-		`)
-      .then(() => undefined);
-  }
-  return ready;
-}
 
 interface LeadRow {
   id: string;
@@ -46,15 +23,17 @@ interface LeadRow {
   car_model: string | null;
   car_year: string | null;
   quoted_at: Date | null;
+  quote_figures: QuoteFigures | null;
   refused_at: Date | null;
   refused_reason: string | null;
+  invalid_at: Date | null;
+  invalid_reason: string | null;
   escalated_to_human_at: Date | null;
   escalated_to_human_reason: string | null;
 }
 
 export class PgLeadRepository implements LeadRepository {
   async load(id: string): Promise<Lead | null> {
-    await ensure();
     const row = await db.oneOrNone<LeadRow>(
       `SELECT * FROM leads WHERE id = $1`,
       [id],
@@ -68,8 +47,11 @@ export class PgLeadRepository implements LeadRepository {
       carModel: row.car_model ?? undefined,
       carYear: row.car_year ?? undefined,
       quotedAt: row.quoted_at,
+      quoteFigures: row.quote_figures ?? undefined,
       refusedAt: row.refused_at,
       refusedReason: row.refused_reason ?? undefined,
+      invalidAt: row.invalid_at,
+      invalidReason: row.invalid_reason ?? undefined,
       escalatedToHumanAt: row.escalated_to_human_at,
       escalatedToHumanReason: row.escalated_to_human_reason ?? undefined,
     });
@@ -82,7 +64,6 @@ export class PgLeadRepository implements LeadRepository {
    * call acquired. Touches only `status` — never clobbers a concurrent winner's profile.
    */
   async tryBeginQuote(leadId: string): Promise<boolean> {
-    await ensure();
     const row = await db.oneOrNone<{ id: string }>(
       `INSERT INTO leads (id, status) VALUES ($1, 'quoting')
 			 ON CONFLICT (id) DO UPDATE SET status = 'quoting', updated_at = now()
@@ -94,14 +75,14 @@ export class PgLeadRepository implements LeadRepository {
   }
 
   async save(lead: Lead): Promise<void> {
-    await ensure();
     const a = lead.toAttrs();
     await db.none(
       `INSERT INTO leads
 				(id, status, age, cep, car_model, car_year,
-				 quoted_at, refused_at, refused_reason,
+				 quoted_at, quote_figures, refused_at, refused_reason,
+				 invalid_at, invalid_reason,
 				 escalated_to_human_at, escalated_to_human_reason, updated_at)
-			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now())
+			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, now())
 			 ON CONFLICT (id) DO UPDATE SET
 				status                    = EXCLUDED.status,
 				age                       = EXCLUDED.age,
@@ -109,8 +90,11 @@ export class PgLeadRepository implements LeadRepository {
 				car_model                 = EXCLUDED.car_model,
 				car_year                  = EXCLUDED.car_year,
 				quoted_at                 = EXCLUDED.quoted_at,
+				quote_figures             = EXCLUDED.quote_figures,
 				refused_at                = EXCLUDED.refused_at,
 				refused_reason            = EXCLUDED.refused_reason,
+				invalid_at                = EXCLUDED.invalid_at,
+				invalid_reason            = EXCLUDED.invalid_reason,
 				escalated_to_human_at     = EXCLUDED.escalated_to_human_at,
 				escalated_to_human_reason = EXCLUDED.escalated_to_human_reason,
 				updated_at                = now()`,
@@ -122,8 +106,11 @@ export class PgLeadRepository implements LeadRepository {
         a.carModel ?? null,
         a.carYear ?? null,
         a.quotedAt ?? null,
+        a.quoteFigures ?? null,
         a.refusedAt ?? null,
         a.refusedReason ?? null,
+        a.invalidAt ?? null,
+        a.invalidReason ?? null,
         a.escalatedToHumanAt ?? null,
         a.escalatedToHumanReason ?? null,
       ],
