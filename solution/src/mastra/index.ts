@@ -3,12 +3,12 @@ import type { ContextWithMastra } from "@mastra/core/server";
 import { registerApiRoute } from "@mastra/core/server";
 import { buildDeps } from "../composition";
 import { loadConfig } from "../config";
+import { extractionAgent, voiceAgent } from "../infra/llm/agents";
 import {
   omniWebhookHandler,
   omniWebhookHealth,
   type WebhookResult,
-} from "../infra/channels/inbound/webhook";
-import { extractionAgent, voiceAgent } from "../infra/llm/agents";
+} from "../infra/messaging/inbound/webhook";
 import { store } from "../platform/persistence";
 
 /**

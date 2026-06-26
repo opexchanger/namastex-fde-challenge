@@ -1,8 +1,8 @@
 import type { Config } from "./config";
-import { PgChannelAddressBook } from "./infra/channels/outbound/channel-address-book";
-import { OmniMessagingGateway } from "./infra/channels/outbound/messaging-gateway";
 import { MastraPerceptionAgent } from "./infra/llm/perception-agent";
 import { MastraVoiceAgent } from "./infra/llm/voice-agent";
+import { PgChannelAddressBook } from "./infra/messaging/outbound/channel-address-book";
+import { OmniMessagingGateway } from "./infra/messaging/outbound/messaging-gateway";
 import { PgInboundBuffer } from "./infra/pg/inbound-buffer";
 import { PgLeadRepository } from "./infra/pg/lead-repository";
 import { HttpQuoteGateway } from "./infra/quote/quote-gateway";
