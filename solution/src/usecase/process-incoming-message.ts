@@ -1,7 +1,7 @@
 import { Lead } from "../domain/models/lead";
 import type { Situation } from "../domain/models/situation";
 import type { BufferedMessage } from "../domain/ports/inbound-buffer";
-import type { LeadCaseSummary } from "../domain/ports/ops-gateway";
+import type { LeadCaseSummary } from "../domain/ports/messaging-gateway";
 import type { VoiceProfile } from "../domain/ports/voice-agent";
 import type { Deps } from "../platform/deps";
 
@@ -171,7 +171,7 @@ async function escalate(
 ): Promise<void> {
   lead.escalateToHuman(reason);
   await deps.leadRepository.save(lead);
-  await deps.opsGateway.notifyOperator(toCaseSummary(lead), reason);
+  await deps.messagingGateway.notifyOperator(toCaseSummary(lead), reason);
   if (operatorOnly) return;
   try {
     const reply = await deps.voiceAgent.perform(

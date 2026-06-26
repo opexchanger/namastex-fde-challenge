@@ -29,17 +29,17 @@ dispatcher do omni e dá controle sobre o ritmo das respostas.
   contrato (`src/infra/channels/inbound/schema.ts`) — é a *costura* (seam) da integração.
 - **Fire-and-forget.** O webhook responde `202` na hora e processa o agente em background,
   entregando cada bolha pela REST do omni `POST /api/v2/messages/send`
-  (`src/infra/channels/outbound/omni-client.ts`). Mesmo caminho serve para envio proativo (handoff, cotação
+  (`src/infra/channels/outbound/messaging-gateway.ts`). Mesmo caminho serve para envio proativo (handoff, cotação
   tardia). Não trava o dispatcher do omni e absorve LLM lento.
 - **Idempotência.** O NATS do omni entrega *at-least-once* e o provider faz retry em 5xx, então
   o webhook deduplica por `event.id` — a mesma mensagem nunca é processada/respondida duas vezes.
 - **Backend é a máquina de estado; o LLM é função de linguagem.** A orquestração vive no
-  pipeline de código (`src/conversation/orchestrator.ts`): cada decisão de fluxo (gate, branch,
-  handoff, chamada do `/quote`, a `situacao`) é código lendo o flow-state estruturado. O modelo
+  pipeline de código ([process-incoming-message.ts](src/usecase/process-incoming-message.ts)): cada decisão de fluxo (gate, branch,
+  handoff, chamada do `/quote`, a `situacao`) é código lendo o estado do Lead (perfil e status). O modelo
   entra como **um agente com dois pensamentos finos sem tools**, sobre um thread só: **percepção**
-  readOnly (dados frios → `src/language/extraction/extraction-agent.ts`) e **voz** única dirigida
-  por `situacao` (escreve toda fala ao lead → `src/language/voice/voice-agent.ts`). Vide
-  [spec/architecture.md](../spec/architecture.md).
+  readOnly (dados frios → [perception-agent.ts](src/infra/llm/perception-agent.ts)) e **voz** única dirigida
+  por `situacao` (escreve toda fala ao lead → [voice-agent.ts](src/infra/llm/voice-agent.ts)). Vide
+  [spec/reference/architecture.md](spec/reference/architecture.md).
 - **Toda fala ao lead vem da voz (hard rule).** Nenhuma string de código é enviada ao lead — a
   voz, persona única, escreve cada palavra. Texto ops-facing (notificação ao operador,
   `caseSummary`) está **fora** da regra (é payload interno de operação).
@@ -66,8 +66,8 @@ dispatcher do omni e dá controle sobre o ritmo das respostas.
   reassurance ao lead normalmente é **falada** (`situacao=handoff`); se a voz estiver fora do ar,
   o handoff é **operator-only** — o operador recebe o payload estruturado e o lead não recebe
   string estática nenhuma (R5.3).
-- **Concorrência por chat (R9).** Uma cotação em andamento segura um lock atômico no flow-state;
-  mensagens que chegam no meio são bufferizadas (`src/concurrency/inbound-buffer.ts`) e drenadas
+- **Concorrência por chat (R9).** Uma cotação em andamento segura um lock atômico no estado do Lead;
+  mensagens que chegam no meio são bufferizadas ([inbound-buffer.ts](src/infra/pg/inbound-buffer.ts)) e drenadas
   quando a cotação resolve — nunca dispara um segundo `/quote`.
 - **Rastreabilidade.** Todo evento vai para um trace JSONL append-only (`logs/trace.jsonl`),
   correlacionado por `traceId` (vindo do omni) e `chatId`: mensagem in/out, cada cotação
@@ -96,9 +96,9 @@ dataset/         ← conversas sintéticas
 
 | Camada | Pasta | Papel |
 |---|---|---|
-| **Domínio** | `domain/` | Contém modelos de negócio (`Lead`, `Situation`), portas de entrada/saída (`LeadRepository`, `QuoteGateway`, `MessagingGateway`, `OpsGateway`) e regras invariants (R1, R2). |
+| **Domínio** | `domain/` | Contém modelos de negócio (`Lead`, `Situation`), portas de entrada/saída (`LeadRepository`, `QuoteGateway`, `MessagingGateway`) e regras invariants (R1, R2). |
 | **Aplicação** | `usecase/` | `process-incoming-message.ts` (Orquestrador do Turno): Executa o pipeline de forma determinística (redact, locks, gate R1, cotação, branches R4, handoff R5 e buffers R9). |
-| **Infra (Canais)** | `infra/channels/` | Adaptadores de comunicação: `inbound/webhook.ts` (porta de entrada: auth, dedup, redação no ingresso); `outbound/messaging-gateway.ts` (saída via `omni-client.ts`); `outbound/ops-gateway.ts` (notificação do operador). |
+| **Infra (Canais)** | `infra/channels/` | Adaptadores de comunicação: `inbound/webhook.ts` (porta de entrada: auth, dedup, redação no ingresso); `outbound/messaging-gateway.ts` (saída e notificação do operador). |
 | **Infra (Modelos Cognitivos)** | `infra/llm/` | Configurações do Mastra: `agents.ts` (definição de personas); `situations.ts` (gerador dinâmico de prompts de fala da Voz); `extraction-schema.ts` (esquema estruturado do Zod para Percepção). |
 | **Infra (Persistência)** | `infra/pg/` | Adaptador Postgres (`lead-repository.ts`) para salvar o estado de fluxo do lead no banco. |
 | **Infra (Cotação)** | `infra/quote/` | Adaptador HTTP (`quote-gateway.ts`) para se comunicar de forma resiliente (timeout + retries transitórios R3) com a API do `quote-service`. |
@@ -118,7 +118,7 @@ Memória e storage do Mastra ficam em **autopg** (`pgserve`): Postgres 18 como *
 sem docker e **sem credenciais** (socket unix com auth `trust`). Vide [spec/architecture.md §3.1](../spec/architecture.md).
 `pnpm db:up` baixa o binário do Postgres no primeiro uso, sobe o `postmaster` (socket
 `/tmp/pgserve-autoseguro` + TCP `127.0.0.1:5544`, dados em `solution/.pgdata`, persistente) e cria
-o banco `autoseguro`. O agente conecta pela `OMNI_PG_URL` do `.env`. Ajuste `OMNI_PG_PORT`/
+o banco `autoseguro`. O agente conecta pela `DATABASE_URL` do `.env`. Ajuste `OMNI_PG_PORT`/
 `OMNI_PG_SOCKET_DIR`/`OMNI_PG_DB` se a porta 5544 estiver ocupada.
 
 ## Como rodar

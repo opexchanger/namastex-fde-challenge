@@ -1,6 +1,6 @@
 import type { Config } from "./config";
+import { PgChannelAddressBook } from "./infra/channels/outbound/channel-address-book";
 import { OmniMessagingGateway } from "./infra/channels/outbound/messaging-gateway";
-import { OmniOpsGateway } from "./infra/channels/outbound/ops-gateway";
 import { MastraPerceptionAgent } from "./infra/llm/perception-agent";
 import { MastraVoiceAgent } from "./infra/llm/voice-agent";
 import { PgInboundBuffer } from "./infra/pg/inbound-buffer";
@@ -14,20 +14,26 @@ import type { Deps } from "./platform/deps";
  * swapping an adapter (pg→other store, omni→another channel) is a change only here.
  */
 export function buildDeps(config: Config): Deps {
-  // The omni REST connection config, shared by both outbound gateways (messaging + ops).
+  // The omni REST connection config.
   const omniClientConfig = {
     apiUrl: config.OMNI_API_URL,
     apiKey: config.OMNI_API_KEY,
     instanceId: config.OMNI_INSTANCE_ID,
   };
+  // C3: written by the inbound webhook, read by the outbound messaging gateway — one instance shared.
+  const channelAddressBook = new PgChannelAddressBook();
   return {
     config,
     leadRepository: new PgLeadRepository(),
     perceptionAgent: new MastraPerceptionAgent(),
     quoteGateway: new HttpQuoteGateway(config.QUOTE_API_URL),
     voiceAgent: new MastraVoiceAgent(),
-    messagingGateway: new OmniMessagingGateway(omniClientConfig),
-    opsGateway: new OmniOpsGateway(omniClientConfig, config.OPERATOR_NUMBER),
+    messagingGateway: new OmniMessagingGateway(
+      omniClientConfig,
+      config.OPERATOR_NUMBER,
+      channelAddressBook,
+    ),
     inboundBuffer: new PgInboundBuffer(),
+    channelAddressBook,
   };
 }

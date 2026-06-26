@@ -2,7 +2,6 @@ import type { Deps } from "../../../platform/deps";
 import { redact } from "../../../platform/redact";
 import { trace } from "../../../platform/trace";
 import processIncomingMessage from "../../../usecase/process-incoming-message";
-import { upsertRoute } from "../outbound/channel-routing";
 import { type WebhookPayload, webhookPayloadSchema } from "./schema";
 
 /**
@@ -83,7 +82,7 @@ export async function omniWebhookHandler(
   }
 
   // C3 — persist the leadId→channel address mapping so the messaging gateway can reach the lead.
-  await upsertRoute(leadId, {
+  await deps.channelAddressBook.remember(leadId, {
     instanceId: payload.instance.id,
     address: payload.chat.id,
     ...(payload.executionContext?.source?.messageId
