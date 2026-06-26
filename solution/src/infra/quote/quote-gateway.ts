@@ -22,7 +22,7 @@ export class HttpQuoteGateway implements QuoteGateway {
       plano_id: "essencial",
       idade: Number(input.age),
       veiculo_ano: Number(input.carYear),
-      ...(input.cep ? { cep: input.cep } : {}),
+      cep: input.cep,
     });
     return toOutcome(result);
   }

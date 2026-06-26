@@ -17,12 +17,13 @@ export class OmniMessagingGateway implements MessagingGateway {
     private readonly addressBook: ChannelAddressBook,
   ) {}
 
-  async send(leadId: string, text: string): Promise<void> {
+  async send(leadId: string, text: string, traceId?: string): Promise<void> {
     if (!text.trim()) return;
     const route = await this.addressBook.resolve(leadId);
     if (!route) {
       trace({
         kind: "error",
+        traceId,
         chatId: leadId,
         error: "sem rota de canal para o lead",
       });
@@ -35,6 +36,7 @@ export class OmniMessagingGateway implements MessagingGateway {
     trace({
       kind: "message",
       direction: "outbound",
+      traceId,
       chatId: leadId,
       text,
       sent: res.ok,
@@ -45,6 +47,7 @@ export class OmniMessagingGateway implements MessagingGateway {
   async notifyOperator(
     summary: LeadCaseSummary,
     reason: string,
+    traceId?: string,
   ): Promise<void> {
     let operatorNotified = false;
     if (this.operatorNumber) {
@@ -57,6 +60,7 @@ export class OmniMessagingGateway implements MessagingGateway {
     }
     trace({
       kind: "handoff",
+      traceId,
       chatId: summary.id,
       motivo: reason,
       operador_notificado: operatorNotified,

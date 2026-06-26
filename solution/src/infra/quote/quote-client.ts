@@ -25,7 +25,7 @@ export interface QuoteProfile {
   plano_id: string;
   idade: number;
   veiculo_ano: number;
-  cep?: string;
+  cep: string;
   data_inicio?: string;
 }
 
@@ -46,6 +46,7 @@ function sleep(ms: number): Promise<void> {
 export async function requestQuote(
   apiUrl: string,
   profile: QuoteProfile,
+  traceId?: string,
 ): Promise<QuoteResult> {
   const body = JSON.stringify(profile);
   let lastError = "unknown";
@@ -54,6 +55,7 @@ export async function requestQuote(
     const cot = result.payload as { premio_mensal?: number } | undefined;
     trace({
       kind: "quote",
+      traceId,
       status: result.status,
       attempts: result.attempts,
       plano_id: profile.plano_id,

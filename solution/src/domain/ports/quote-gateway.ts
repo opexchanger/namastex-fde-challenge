@@ -1,8 +1,8 @@
 /** What the backend sends to the external /quote service (domain terms). */
 export type QuoteRequest = {
   age: string;
-  /** Optional: we quote without cep once it was asked and the lead omitted it (R1.1). */
-  cep?: string;
+  /** Mandatory: the gate (R1) requires cep before a quote is ever requested. */
+  cep: string;
   carModel: string;
   carYear: string;
 };
@@ -30,5 +30,6 @@ export type QuoteOutcome =
   | { status: "unavailable" };
 
 export interface QuoteGateway {
-  request(input: QuoteRequest): Promise<QuoteOutcome>;
+  /** `traceId`: the inbound turn's correlation id, threaded so the quote trace maps to the turn. */
+  request(input: QuoteRequest, traceId?: string): Promise<QuoteOutcome>;
 }

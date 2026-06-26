@@ -25,7 +25,7 @@ export type TraceDirection = "inbound" | "outbound";
 
 export interface TraceRecord {
   ts: string;
-  kind: "message" | "quote" | "handoff" | "error";
+  kind: "message" | "quote" | "handoff" | "error" | "turn";
   traceId?: string;
   chatId?: string;
   sender?: string;

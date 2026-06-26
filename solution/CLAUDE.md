@@ -11,6 +11,7 @@ If you are an AI agent, **stop and read the row that matches your mission**. Do 
 | **Add/Modify database schema or state** | [How to modify persistence](spec/how-to/modify-persistence.md) | [Storage Map](spec/reference/storage.md) |
 | **Change webhooks or PII redaction** | [How to modify ingress](spec/how-to/modify-ingress.md) | [Domain Rules (R6)](spec/reference/domain-rules.md) |
 | **Change logs or audit tracing** | [How to modify observability](spec/how-to/modify-observability.md) | [Storage Map](spec/reference/storage.md) |
+| **Debug a conversation** (trace a bad reply) | [How to debug a conversation](spec/how-to/debug-a-conversation.md) | [Storage Map](spec/reference/storage.md) |
 | **Look up a term or variable name** | - | [Glossary](spec/reference/glossary.md) |
 | **Understand why the project is built this way** | - | [Architecture Decisions](spec/explanation/decisions.md) |
 

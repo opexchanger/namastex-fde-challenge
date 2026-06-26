@@ -115,7 +115,12 @@ export async function omniWebhookHandler(
 
   // Fire-and-forget: kick off processing and ACK now. Errors never bring down the ACK.
   void processIncomingMessage(
-    { leadId, leadMessage, isMedia: isMediaMarker(payload.content.text) },
+    {
+      leadId,
+      leadMessage,
+      isMedia: isMediaMarker(payload.content.text),
+      traceId,
+    },
     deps,
   ).catch((err) => {
     trace({

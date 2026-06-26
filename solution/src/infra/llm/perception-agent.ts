@@ -22,6 +22,7 @@ export class MastraPerceptionAgent implements PerceptionAgent {
   async perform(
     leadId: string,
     text: string,
+    traceId?: string,
   ): Promise<Result<ExtractedContext, PerceptionError>> {
     try {
       const result = await perceptionAgent.generate(
@@ -40,7 +41,7 @@ export class MastraPerceptionAgent implements PerceptionAgent {
       return ok(toPerception(obj));
     } catch (e) {
       const reason = e instanceof Error ? e.message : "extraction error";
-      trace({ kind: "error", chatId: leadId, error: reason });
+      trace({ kind: "error", traceId, chatId: leadId, error: reason });
       return err({ reason });
     }
   }

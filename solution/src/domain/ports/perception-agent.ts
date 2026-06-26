@@ -21,9 +21,11 @@ export interface PerceptionAgent {
   /**
    * `leadId` keys the conversation memory (thread/resource): a value said turns
    * ago still counts (R7.1). The adapter maps it to the Memory thread.
+   * `traceId`: the inbound turn's correlation id, threaded so a perception error trace maps to the turn.
    */
   perform(
     leadId: string,
     text: string,
+    traceId?: string,
   ): Promise<Result<ExtractedContext, PerceptionError>>;
 }

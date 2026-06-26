@@ -16,7 +16,7 @@ export type LeadContext = {
   cep: string | null;
   carModel: string | null;
   carYear: string | null;
-  /** Fields still required to quote (encodes the gate rule, incl. cep optionality). */
+  /** Fields still required to quote (all four are mandatory — the gate rule, R1). */
   missing: QuoteRequiredField[];
   /** Present once status=quoted — the ONLY legitimate source of a spoken price (R2.1). */
   figures: QuoteFigures | null;

@@ -1,6 +1,8 @@
 import { Mastra } from "@mastra/core";
 import type { ContextWithMastra } from "@mastra/core/server";
 import { registerApiRoute } from "@mastra/core/server";
+import { MastraEditor } from "@mastra/editor";
+import { MastraStorageExporter, Observability } from "@mastra/observability";
 import { buildDeps } from "../composition";
 import { loadConfig } from "../config";
 import { migrate } from "../infra/database/schema";
@@ -47,6 +49,17 @@ function toResponse(result: WebhookResult): Response {
 export const mastra = new Mastra({
   agents: { perceptionAgent, voiceAgent },
   storage: store,
+  editor: new MastraEditor({
+    source: "code",
+  }),
+  observability: new Observability({
+    configs: {
+      default: {
+        serviceName: "autoseguro-solution",
+        exporters: [new MastraStorageExporter()],
+      },
+    },
+  }),
   server: {
     apiRoutes: [
       registerApiRoute("/omni/webhook", {
