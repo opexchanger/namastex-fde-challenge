@@ -2,34 +2,9 @@ import type {
   LeadCaseSummary,
   MessagingGateway,
 } from "../../../domain/ports/messaging-gateway";
+import type { ChannelAddressBook } from "../../database/pg-channel-address-book";
 import { trace } from "../../trace";
-import type { ChannelAddressBook } from "./channel-address-book";
-
-/** omni REST connection config — sourced from the validated `Config` at the composition root. */
-export interface OmniClientConfig {
-  apiUrl: string;
-  apiKey: string;
-  instanceId: string;
-}
-
-interface SendMessageBody {
-  instanceId: string;
-  to: string; // phone, JID or chatId
-  text: string;
-  replyTo?: string;
-}
-
-interface SendResult {
-  ok: boolean;
-  id?: string;
-  status?: string;
-  error?: string;
-}
-
-interface SendOpts {
-  instanceId?: string;
-  replyTo?: string;
-}
+import { handleRequest, type OmniClientConfig } from "./omni-client";
 
 /**
  * MessagingGateway adapter — pushes lead-facing bubbles and operator handoff notifications
@@ -53,7 +28,7 @@ export class OmniMessagingGateway implements MessagingGateway {
       });
       return;
     }
-    const res = await this.handleRequest(route.address, text, {
+    const res = await handleRequest(this.config, route.address, text, {
       instanceId: route.instanceId,
       replyTo: route.replyTo,
     });
@@ -77,7 +52,7 @@ export class OmniMessagingGateway implements MessagingGateway {
         `🔔 Handoff (${reason})\n` +
         `Lead: ${summary.id} | status: ${summary.status}\n\n` +
         caseLine(summary);
-      const res = await this.handleRequest(this.operatorNumber, msg);
+      const res = await handleRequest(this.config, this.operatorNumber, msg);
       operatorNotified = res.ok;
     }
     trace({
@@ -86,41 +61,6 @@ export class OmniMessagingGateway implements MessagingGateway {
       motivo: reason,
       operador_notificado: operatorNotified,
     });
-  }
-
-  /** Send a message to a destination (JID/phone/chatId) via omni. */
-  private async handleRequest(
-    to: string,
-    text: string,
-    opts: SendOpts = {},
-  ): Promise<SendResult> {
-    const body: SendMessageBody = {
-      instanceId: opts.instanceId ?? this.config.instanceId,
-      to,
-      text,
-      ...(opts.replyTo ? { replyTo: opts.replyTo } : {}),
-    };
-    try {
-      const res = await fetch(`${this.config.apiUrl}/api/v2/messages/send`, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-api-key": this.config.apiKey,
-        },
-        body: JSON.stringify(body),
-      });
-      if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
-      const data = (await res.json().catch(() => ({}))) as {
-        id?: string;
-        status?: string;
-      };
-      return { ok: true, id: data.id, status: data.status };
-    } catch (err) {
-      return {
-        ok: false,
-        error: err instanceof Error ? err.message : "erro de rede",
-      };
-    }
   }
 }
 
