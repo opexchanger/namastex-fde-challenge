@@ -4,7 +4,7 @@
 are the **deterministic path**: rules the backend enforces in code, not the agent in prose. The LLM
 never decides any of these. If an invariant here conflicts with anything the agent produces, the
 backend wins. Code cites these R-numbers in comments — `grep -rn "R1.1" src` to jump rule→code.
-Vocabulary (state/situation names, spec↔code↔wire) lives in [glossary.md](glossary.md).
+Vocabulary (state names, spec↔code↔wire) lives in [glossary.md](glossary.md).
 
 **Hard rule — zero lead-facing prose in code.** Every word that reaches the lead is written by
 the voice agent; no code string is ever sent to the lead. The voice speaks the price too — the
@@ -29,7 +29,7 @@ bands) — they live in that service and may change without us. We depend only o
 | `idade` (← our `age`) | yes | extracted |
 | `veiculo_ano` (← our `carYear`) | yes | extracted |
 | `plano_id` | defaulted (`essencial`) | default |
-| `cep` | optional (affects price) | extracted |
+| `cep` | optional to service, but **our gate requires it** (R1); always sent | extracted |
 | `data_inicio` | optional (affects pro-rata) | extracted |
 
 > Wire field names are Portuguese (the service's contract — [glossary.md](glossary.md)); our domain
@@ -59,9 +59,12 @@ mapping in [glossary.md](glossary.md)):
 - `carYear` — int, **required**
 - `carModel` — string, **required** (business-domain decision: we quote a known vehicle, not a
   bare year. The `/quote` service doesn't price on model, so it's gate-only — never sent.)
-- `cep` — optional to the service, but **materially affects price** (risk-region surcharge);
-  must be **asked** before quoting (R1.1)
+- `cep` — string, **required** (R1.1). Materially affects price (risk-region surcharge). The
+  `/quote` service itself accepts it as optional, but **our flow does not quote without it**.
 - `plano_id` — defaults to `essencial`; `data_inicio` — optional pro-rata. Neither gates.
+
+**R1.1** `cep` is a **hard gate field** — the gate does not open until it is present (previously
+soft-optional "ask once then proceed"; now mandatory like the other three).
 
 **Profile-complete gate** = `age` valid AND `carYear` valid AND `carModel` present AND
 `cep` present. Computed by the backend from structured extraction output —
@@ -99,15 +102,16 @@ The `/quote` service fails ~20% and is slow (~8s) ~10% on purpose.
 
 Backend branches on quote outcome. The agent does not choose the branch.
 
-Each branch routes to a voice `situation` (the voice writes the lead message); the agent does not
-choose the branch. Outcome and situation names are English ([glossary.md](glossary.md)).
+Each branch is a deterministic transition on the lead's `status`; the voice then reads that state
+(as the per-turn note) and writes the lead message. The agent does not choose the branch. Status
+names are English ([glossary.md](glossary.md)).
 
-| Quote outcome | Branch (deterministic) → voice `situation` |
+| Quote outcome | Branch (deterministic) → lead `status` |
 |--------|------------------------|
-| `quoted` | `status=quoted`; figures fed to voice → `situation=quote_ready`, voice writes the message WITH the numbers (R2.1) |
-| `refused` | `status=refused`; → `situation=refused`, voice writes empathy explaining the service's `motivo`. **No retry, no alternative price.** Soft close (not a handoff — a clean business "no") |
-| `invalid_data` (400) | flip `status` back to `collecting` **first** (re-opens the gate), **then** `situation=invalid_data`: voice asks for the bad/missing field |
-| `unavailable` | **handoff** (R5.1) → `situation=handoff`, `status=escalated` |
+| `quoted` | `status=quoted`; the `figures` are persisted on the lead and rendered into the note → voice writes the message WITH the numbers (R2.1) |
+| `refused` | `status=refused` (carries `refusedReason`) → voice writes empathy explaining the service's `motivo`. **No retry, no alternative price.** Soft close (not a handoff — a clean business "no") |
+| `invalid_data` (400) | `status=invalid_data` carrying the service's reason — a real state, re-quotable once corrected → voice asks the lead to reconfirm the bad field |
+| `unavailable` | **handoff** (R5.1) → `status=escalated` |
 
 ## R5 — Handoff (explicit & defensável)
 
@@ -120,7 +124,7 @@ Two paths. Only the infra path is fully structural — state both honestly.
   out-of-rules special case, or low extraction confidence. The model *flags*; the backend
   executes the handoff.
 - **R5.3 — On handoff:** stop the agent loop, the **voice** reassures the lead a human will take
-  over (`situation=handoff`), the code notifies the operator (proactive push with case summary).
+  over (it reads `status=escalated` from the note), the code notifies the operator (proactive push with case summary).
   **No re-loop** once handed off. **If the voice itself is unavailable** (LLM outage, or the
   handoff voice call throws): handoff goes **operator-only** — the operator is notified by the
   structured ops payload and the lead receives **no static string** (the hard rule forbids a
@@ -165,10 +169,11 @@ do not process media — we degrade with elegance.
 - **R8.1** Detect the media marker at ingress (message type ≠ text, or body is a bare marker).
 - **R8.2** Never fabricate content from a media message — no inferring a CRLV's data, an
   audio's words, or a document's fields. Treat its informational content as **absent**.
-- **R8.3** Degrade: the code sets `situation=ask_for_text` and the **voice** asks the lead to send
-  the needed data **as text** (the ask is spoken, not a code string); if the media looks
-  load-bearing for the case (e.g. a document for a non-quote request) or the lead insists on
-  media, route to handoff (`needsHuman`, R5.2).
+- **R8.3** Degrade: the media marker reaches the **voice** as the lead's turn, so the agent — which
+  cannot read media — asks the lead to send the needed data **as text** on its own (the ask is
+  spoken, not a code string; there is no `ask_for_text` state). If the media looks load-bearing for
+  the case (e.g. a document for a non-quote request) or the lead insists on media, route to handoff
+  (`needsHuman`, R5.2).
 - **R8.4** Media never advances the profile or trips the gate (R1) on its own.
 
 ## R9 — Per-chat concurrency (in-flight quote)
@@ -179,8 +184,9 @@ that window, arriving as a fresh webhook. omni's debounce protects *within* a tu
 
 - **R9.1** At most **one** quote call in flight per chat. While `quoteInFlight` is true, an
   inbound message must **not** start a pipeline that fires a second `/quote`.
-- **R9.2** Inbound during `status=quoting` → **buffer** the message (persist it) and optionally
-  send a light re-ack ("já estou calculando, só um instante"). Do not process it as a turn yet.
+- **R9.2** Inbound during `status=quoting` → **buffer** the message (persist it); the voice reads
+  `status=quoting` from the note and acknowledges naturally (no scripted re-ack string). Do not
+  process it as a turn yet.
 - **R9.3** When the in-flight quote resolves (and its result is pushed), **drain** the buffer:
   run the normal pipeline over the buffered message(s) in order.
 - **R9.4** The guard keys on the backend Lead state (`quoteInFlight`, R7.1), not on prose or
@@ -195,7 +201,7 @@ Left to the LLM (language layer only):
 - **Perceiving** structured data from messy / out-of-order / multi-field messages (readOnly).
 - Flagging ambiguity ("meu carro é um Corolla" — which year? → `ambiguidade`).
 - **Speaking** every lead-facing PT-BR message — the whole message, including the price numbers
-  on a `quoted` outcome — in one voice steered by the computed `situation`.
+  on a `quoted` outcome — in one voice, steered only by the lead's state rendered as a per-turn note.
 - Flagging `needsHuman` for intent-based handoff (R5.2) — a flag, not a decision.
 
 Everything that is a flow decision, a price, or a business rule lives above this line.
